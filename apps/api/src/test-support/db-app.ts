@@ -68,6 +68,8 @@ export interface TestAppOptions {
   /** 第二要素・再認証の利用者ごとの制限。既定は制限なし（並行の試験で DB 側の防御を確かめるため）。 */
   sensitiveGate?: SensitiveGate;
   configOverrides?: Record<string, string>;
+  /** #8 の結果のメモリ保持（ミリ秒）。既定は 0（無効。試験は DB への直接の書き込みをすぐ読むため）。 */
+  activeNoticeCacheMs?: number;
 }
 
 /** 回数制限をしない（試験の大半は同じ接続元から多数の要求を送るため）。 */
@@ -105,6 +107,7 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
     prisma,
     hasher,
     now: clock.now,
+    activeNoticeCacheMs: options.activeNoticeCacheMs ?? 0,
     rateLimiter: options.rateLimiter ?? NO_RATE_LIMIT,
     sensitiveGate: options.sensitiveGate ?? NO_SENSITIVE_GATE,
     ...(options.pwned === undefined

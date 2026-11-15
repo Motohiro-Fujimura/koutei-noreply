@@ -21,10 +21,16 @@ export function useValidatedForm<K extends string>(
 ) {
   const keys = Object.keys(initial) as K[];
   const [values, setValues] = useState<Record<K, string>>(initial);
+  const [baseline, setBaseline] = useState<Record<K, string>>(initial);
   const [touched, setTouched] = useState<ReadonlySet<K>>(new Set());
   const [server, setServer] = useState<FieldErrors<K>>({});
   const [submitted, setSubmitted] = useState(false);
+  /** 競合の［閉じる］のあと、利用者が変えた項目を他の人も変えていたときの、最新の値（RV2-001 の続き） */
+  const [others, setOthers] = useState<Partial<Record<K, string>>>({});
 
+  /** 入力が最初（または最後に reset した）の値から変わっているか。破棄の確認（設計 6.2）に使う */
+  const changed = keys.filter((k) => values[k] !== baseline[k]);
+  const dirty = changed.length > 0;
   const local = validate(values);
   const errors: FieldErrors<K> = {};
   for (const k of keys) {
@@ -73,6 +79,9 @@ export function useValidatedForm<K extends string>(
 
   return {
     values,
+    dirty,
+    /** 最初（または最後の reset・rebase）の値から変えた項目。PATCH には、この項目だけを送る（RV2-001） */
+    changed,
     setValue,
     errors,
     errorList: submitted ? errorList : ([] as FormErrorItem<K>[]),
@@ -95,8 +104,37 @@ export function useValidatedForm<K extends string>(
       setServer(e);
       setSubmitted(true);
     },
+    /**
+     * 競合のあとの［閉じる］用：変えていない項目は最新の値に置き換え、変えた項目は利用者の入力を残す。
+     * 比べる基準（baseline）も最新にする（RV2-001。他の人が変えた項目を、次の保存で上書きしない）。
+     */
+    rebase: (latest: Record<K, string>) => {
+      const both: Partial<Record<K, string>> = {};
+      for (const k of keys) {
+        // 利用者が変えた項目で、他の人も（基準から）変えていて、値が食い違うもの
+        if (values[k] !== baseline[k] && latest[k] !== baseline[k] && latest[k] !== values[k]) {
+          both[k] = latest[k];
+        }
+      }
+      setOthers(both);
+      setValues((prev) => {
+        const next = { ...prev };
+        for (const k of keys) if (prev[k] === baseline[k]) next[k] = latest[k];
+        return next;
+      });
+      setBaseline(latest);
+      setServer({});
+    },
+    /** 「他の人も変更しました（最新：…）」を出す項目と、その最新の値。値を最新に合わせると消える */
+    othersChanged: Object.fromEntries(
+      keys.flatMap((k) =>
+        others[k] !== undefined && values[k] !== others[k] ? [[k, others[k]]] : [],
+      ),
+    ) as Partial<Record<K, string>>,
     reset: (next: Record<K, string> = initial) => {
+      setOthers({});
       setValues(next);
+      setBaseline(next);
       setTouched(new Set());
       setServer({});
       setSubmitted(false);

@@ -33,7 +33,12 @@ export interface AuthServices {
   sensitiveGate: SensitiveGate;
   /** 現在時刻。試験で差し替える。 */
   now: () => Date;
+  /** #8 GET /notices/active の結果をタスクのメモリに持つ時間（ミリ秒。0 で無効。SEC-070）。 */
+  activeNoticeCacheMs: number;
 }
+
+/** #8 の結果の保持時間の既定（10秒。お知らせを書き込んだタスクでは即座に捨てる）。 */
+export const ACTIVE_NOTICE_CACHE_MS = 10_000;
 
 export function createAuthServices(
   deps: Pick<AuthServices, 'config' | 'logger' | 'prisma'> & Partial<AuthServices>,
@@ -70,6 +75,7 @@ export function createAuthServices(
     rateLimiter: deps.rateLimiter ?? createRateLimiter(),
     sensitiveGate: deps.sensitiveGate ?? createSensitiveGate(),
     now: deps.now ?? (() => new Date()),
+    activeNoticeCacheMs: deps.activeNoticeCacheMs ?? ACTIVE_NOTICE_CACHE_MS,
   };
 }
 

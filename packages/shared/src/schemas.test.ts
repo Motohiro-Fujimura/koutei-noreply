@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import {
+  FORBIDDEN_CHARS_MULTILINE,
+  FORBIDDEN_CHARS_SINGLE_LINE,
   dateOnlySchema,
   dateTimeMinuteSchema,
   displayNameSchema,
@@ -273,5 +275,62 @@ describe('レビュー指摘の境界値（RV0-004・008・009）', () => {
     );
     expect(passwordShapeIssues('abcdefghijkl１２')).toEqual([]);
     expect(passwordShapeIssues('ａｂｃｄｅｆｇｈｉｊｋ１')).toEqual([]);
+  });
+});
+
+describe('不可視・双方向制御の文字（SEC-069）', () => {
+  const BIDI = [
+    '\u202A',
+    '\u202B',
+    '\u202C',
+    '\u202D',
+    '\u202E',
+    '\u2066',
+    '\u2067',
+    '\u2068',
+    '\u2069',
+  ];
+  const MARKS = ['\u200E', '\u200F', '\u061C'];
+  const ZERO_WIDTH = ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF'];
+  const SEPARATORS = ['\u2028', '\u2029'];
+  const singleLine = [requiredText({ max: 20 }), optionalText({ max: 20 }), displayNameSchema];
+
+  it.each(
+    [...BIDI, ...MARKS, ...ZERO_WIDTH, ...SEPARATORS].map((c) => [
+      c.codePointAt(0)?.toString(16),
+      c,
+    ]),
+  )('1行の項目は U+%s を INVALID_FORMAT にする（名前・任意の文・表示名）', (_code, ch) => {
+    for (const schema of singleLine) {
+      expect(firstCode(schema, `a${ch}b`)).toBe('INVALID_FORMAT');
+    }
+  });
+
+  it('複数行の項目は埋め込み・分離・行区切りだけ拒否し、方向のマークとゼロ幅は通す', () => {
+    const multi = [
+      requiredText({ max: 20, multiline: true }),
+      optionalText({ max: 20, multiline: true }),
+    ];
+    for (const ch of [...BIDI, ...SEPARATORS]) {
+      for (const schema of multi) expect(firstCode(schema, `a${ch}b`)).toBe('INVALID_FORMAT');
+    }
+    for (const ch of [...MARKS, ...ZERO_WIDTH.slice(0, 4)]) {
+      for (const schema of multi) expect(firstCode(schema, `a${ch}b`)).toBeUndefined();
+    }
+  });
+
+  it('通常の日本語・絵文字・結合文字・ZWJ なしの文字は通る', () => {
+    expect(requiredText({ max: 20 }).parse('設計 ①〜③ 👍')).toBe('設計 ①〜③ 👍');
+  });
+
+  it('共有の文字集合を CSV の取り込みでも使える（1行の集合は複数行の集合を含む）', () => {
+    for (const ch of [...BIDI, ...SEPARATORS]) {
+      expect(FORBIDDEN_CHARS_MULTILINE.test(ch)).toBe(true);
+      expect(FORBIDDEN_CHARS_SINGLE_LINE.test(ch)).toBe(true);
+    }
+    for (const ch of [...MARKS, ...ZERO_WIDTH]) {
+      expect(FORBIDDEN_CHARS_MULTILINE.test(ch)).toBe(false);
+      expect(FORBIDDEN_CHARS_SINGLE_LINE.test(ch)).toBe(true);
+    }
   });
 });

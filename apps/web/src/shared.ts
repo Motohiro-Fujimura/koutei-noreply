@@ -58,6 +58,8 @@ export interface ProblemDetails {
   requestId?: string;
   /** ロック中の再試行までの秒数（ACCOUNT_LOCKED。ヘッダー Retry-After と同じ） */
   retryAfterSeconds?: number;
+  /** 所属タスクのある工程の削除（PROCESS_HAS_TASKS）・使用中の状態の削除（STATUS_IN_USE）の件数 */
+  taskCount?: number;
   errors?: FieldError[];
   conflict?: ConflictInfo;
 }
@@ -74,4 +76,38 @@ export const POLL_INTERVAL_MS = 20_000;
  * パスワード・ログイン ID の検査は共有パッケージの規則をそのまま使う（設計 6.2）。
  * Session・User などの型は `@app/shared` の zod スキーマから導いたものを再公開している（RV1-004）。
  */
-export { LOGIN_ID_PATTERN, MAX_LENGTH, USER_ROLES, passwordShapeIssues } from '@app/shared';
+export {
+  DUE_SOON_DAYS,
+  LOGIN_ID_PATTERN,
+  MAX_LENGTH,
+  STATUS_COUNT,
+  USER_ROLES,
+  accessOf,
+  isUuid,
+  passwordShapeIssues,
+} from '@app/shared';
+
+/**
+ * ---- インクリメント2（プロジェクト・工程・設定・お知らせ）の型 ----
+ * 応答の形は `@app/shared` の zod スキーマから導いた型を再公開する（API 2.2・4.3・4.7。実装メモ W2-1）。
+ * 状態・区分・名簿は、画面の中での呼び名に合わせた別名も出す。
+ */
+export type {
+  ActiveNotice,
+  Category as SettingCategory,
+  CategoryRef,
+  DirectoryEntry as DirectoryItem,
+  Notice,
+  NoticeWarning,
+  BulkCategoriesResponse,
+  BulkStatusesResponse,
+  DueSoonDays,
+  Process,
+  ProcessListItem,
+  Project,
+  ProjectListItem,
+  ProjectMember,
+  SettingsResponse,
+  Status as SettingStatus,
+  UserRef,
+} from '@app/shared';

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { jsonResponse, makeSession, problemResponse } from '../test/helpers';
-import { apiFetch, onUnauthenticated } from './client';
+import { apiFetch, apiPath, fetchSession, onUnauthenticated } from './client';
 import { getCsrfToken, setCsrfToken } from './csrf';
 import { getForcedLoginNotice, setForcedLoginNotice } from './loginNotice';
 import { ApiError } from './problem';
@@ -148,7 +148,45 @@ describe('apiFetch', () => {
     expect(getForcedLoginNotice()).toBeNull();
   });
 
+  it('セッションの取得に成功したら、覚えていた強制のログイン案内を捨てる（RV1-018）', async () => {
+    // 他人の失敗でロックされ、セッションは消えていない場合：ACCOUNT_LOCKED を受けた後でも取得できる
+    setCsrfToken('tok');
+    onUnauthenticated(vi.fn());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(401, 'ACCOUNT_LOCKED')),
+    );
+    await expect(apiFetch('/auth/password', { method: 'POST', body: {} })).rejects.toBeDefined();
+    expect(getForcedLoginNotice()).toBe('locked');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(makeSession())),
+    );
+    await fetchSession();
+    expect(getForcedLoginNotice()).toBeNull();
+  });
+
+  it('セッションの取得に失敗（401）したときは、覚えていた案内を残す', async () => {
+    setForcedLoginNotice('locked');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(401, 'UNAUTHENTICATED')),
+    );
+    await expect(fetchSession()).rejects.toMatchObject({ status: 401 });
+    expect(getForcedLoginNotice()).toBe('locked');
+    setForcedLoginNotice(null);
+  });
+
   it('"/" で始まらないパスは拒否する', async () => {
     await expect(apiFetch('https://evil.example/x')).rejects.toThrow();
+  });
+});
+
+describe('apiPath（パスの部品の符号化。SEC-073）', () => {
+  it('埋め込む値を encodeURIComponent に通し、別の宛先にならないようにする', () => {
+    expect(apiPath`/projects/${'abc'}/members`).toBe('/projects/abc/members');
+    expect(apiPath`/projects/${'../users?x=1'}`).toBe('/projects/..%2Fusers%3Fx%3D1');
+    expect(apiPath`/a/${1}/b/${'é'}`).toBe('/a/1/b/%C3%A9');
   });
 });

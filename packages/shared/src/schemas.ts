@@ -21,6 +21,28 @@ const typeError = (iss: { input?: unknown }): FieldErrorCode =>
 // eslint-disable-next-line no-control-regex -- 制御文字の検出が目的のため
 const CONTROL_CHARS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
+/**
+ * 見た目を偽れる不可視・双方向制御の文字（SEC-069）。CSV の取り込み（TEXT_INVALID_CHAR）も同じ集合を使う。
+ *  - U+202A〜202E（双方向の埋め込み・上書き）と U+2066〜2069（分離）：文字の並びの見た目だけを入れ替えられる
+ *  - U+2028・U+2029：行・段落の区切り（LF にそろわず、1行の項目や表示を崩す）
+ * 複数行の項目（お知らせの本文・説明）は、この集合だけを拒否する。
+ */
+export const FORBIDDEN_CHARS_MULTILINE = /[\u202A-\u202E\u2066-\u2069\u2028\u2029]/;
+/**
+ * 1行の項目で拒否する集合：上の集合に加え、方向のマーク（U+200E・200F・061C）とゼロ幅の文字
+ * （U+200B〜200D・2060・FEFF。同じに見える別名を作れる）。前後の FEFF は trim で先に除かれる。
+ */
+export const FORBIDDEN_CHARS_SINGLE_LINE =
+  /[\u202A-\u202E\u2066-\u2069\u2028\u2029\u200E\u200F\u061C\u200B-\u200D\u2060\uFEFF]/;
+
+/** 制御文字・不可視文字を含むか（複数行かどうかで集合が変わる）。 */
+function hasForbiddenChars(s: string, multiline: boolean): boolean {
+  return (
+    CONTROL_CHARS.test(s) ||
+    (multiline ? FORBIDDEN_CHARS_MULTILINE : FORBIDDEN_CHARS_SINGLE_LINE).test(s)
+  );
+}
+
 /** 文字数は Unicode のコードポイントで数える（DB の char_length と一致）。 */
 export function codePointLength(value: string): number {
   return Array.from(value).length;
@@ -49,7 +71,7 @@ export function requiredText({ max, allowEmpty = false, multiline = false }: Tex
       z.string().superRefine((s, ctx) => {
         if (s === '' && !allowEmpty) {
           ctx.addIssue({ code: 'custom', message: 'REQUIRED', input: s });
-        } else if (CONTROL_CHARS.test(s) || (!multiline && s.includes('\n'))) {
+        } else if (hasForbiddenChars(s, multiline) || (!multiline && s.includes('\n'))) {
           ctx.addIssue({ code: 'custom', message: 'INVALID_FORMAT', input: s });
         } else if (codePointLength(s) > max) {
           ctx.addIssue({ code: 'custom', message: 'TOO_LONG', input: s });
@@ -65,7 +87,7 @@ export function optionalText({ max, multiline = false }: { max: number; multilin
     .transform(normalizeText)
     .pipe(
       z.string().superRefine((s, ctx) => {
-        if (s === '' || CONTROL_CHARS.test(s) || (!multiline && s.includes('\n'))) {
+        if (s === '' || hasForbiddenChars(s, multiline) || (!multiline && s.includes('\n'))) {
           ctx.addIssue({ code: 'custom', message: 'INVALID_FORMAT', input: s });
         } else if (codePointLength(s) > max) {
           ctx.addIssue({ code: 'custom', message: 'TOO_LONG', input: s });
@@ -135,35 +157,49 @@ const ACTUAL_AT_MIN = new Date('2000-01-01T00:00:00+09:00');
 const ACTUAL_AT_MAX = new Date('2099-12-31T23:59:00+09:00');
 const DATETIME_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})$/;
-export const dateTimeMinuteSchema = z.string({ error: typeError }).transform((s, ctx) => {
-  const fail = (message: FieldErrorCode) => {
-    ctx.addIssue({ code: 'custom', message, input: s });
-    return z.NEVER;
-  };
-  const m = DATETIME_PATTERN.exec(s);
-  if (!m) return fail('INVALID_FORMAT');
-  const [, y = '', mo = '', d = '', h = '', mi = '', sec = '0', frac = '0', tz = ''] = m;
-  const date = `${y}-${mo}-${d}`;
-  if (!isRealDate(date) || Number(h) > 23 || Number(mi) > 59 || Number(sec) > 59) {
-    return fail('INVALID_FORMAT');
-  }
-  if (Number(sec) !== 0 || Number(`0.${frac}`) !== 0) return fail('INVALID_FORMAT');
-  let offsetMin = 0;
-  if (tz !== 'Z') {
-    const oh = Number(tz.slice(1, 3));
-    const om = Number(tz.slice(4, 6));
-    if (om > 59 || oh * 60 + om > 14 * 60) return fail('INVALID_FORMAT');
-    offsetMin = (tz.startsWith('-') ? -1 : 1) * (oh * 60 + om);
-  }
-  // setUTCFullYear を使う（Date.UTC は 0〜99 年を 1900 年代として扱うため）。
-  const wall = new Date(0);
-  wall.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
-  wall.setUTCHours(Number(h), Number(mi), 0, 0);
-  const instant = new Date(wall.getTime() - offsetMin * 60_000);
-  // 範囲は日本時間の 2000-01-01 00:00〜2099-12-31 23:59（設計 v0.5。DB の CHECK と同じ）。
-  if (instant < ACTUAL_AT_MIN || instant > ACTUAL_AT_MAX) return fail('OUT_OF_RANGE');
-  return instant;
-});
+/**
+ * ISO 8601 の日時（オフセット付き、`Z` 可）を検査して Date にする共通部分。
+ * requireMinute が true なら分未満を拒否する（実績日時）。false なら秒・ミリ秒（3桁まで）を保つ（お知らせの表示期間など）。
+ */
+function isoDateTimeSchema(requireMinute: boolean) {
+  return z.string({ error: typeError }).transform((s, ctx) => {
+    const fail = (message: FieldErrorCode) => {
+      ctx.addIssue({ code: 'custom', message, input: s });
+      return z.NEVER;
+    };
+    const m = DATETIME_PATTERN.exec(s);
+    if (!m) return fail('INVALID_FORMAT');
+    const [, y = '', mo = '', d = '', h = '', mi = '', sec = '0', frac = '0', tz = ''] = m;
+    const date = `${y}-${mo}-${d}`;
+    if (!isRealDate(date) || Number(h) > 23 || Number(mi) > 59 || Number(sec) > 59) {
+      return fail('INVALID_FORMAT');
+    }
+    if (requireMinute && (Number(sec) !== 0 || Number(`0.${frac}`) !== 0)) {
+      return fail('INVALID_FORMAT');
+    }
+    let offsetMin = 0;
+    if (tz !== 'Z') {
+      const oh = Number(tz.slice(1, 3));
+      const om = Number(tz.slice(4, 6));
+      if (om > 59 || oh * 60 + om > 14 * 60) return fail('INVALID_FORMAT');
+      offsetMin = (tz.startsWith('-') ? -1 : 1) * (oh * 60 + om);
+    }
+    // setUTCFullYear を使う（Date.UTC は 0〜99 年を 1900 年代として扱うため）。
+    const wall = new Date(0);
+    wall.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
+    const ms = requireMinute ? 0 : Math.floor(Number(`0.${frac}`) * 1000);
+    wall.setUTCHours(Number(h), Number(mi), requireMinute ? 0 : Number(sec), ms);
+    const instant = new Date(wall.getTime() - offsetMin * 60_000);
+    // 範囲は日本時間の 2000-01-01 00:00〜2099-12-31 23:59（設計 v0.5。DB の CHECK と同じ）。
+    if (instant < ACTUAL_AT_MIN || instant > ACTUAL_AT_MAX) return fail('OUT_OF_RANGE');
+    return instant;
+  });
+}
+
+export const dateTimeMinuteSchema = isoDateTimeSchema(true);
+
+/** 秒まで受け付ける日時（お知らせの表示期間・停止予定。API 4.7）。範囲・形式の検査は実績日時と同じ。 */
+export const dateTimeSchema = isoDateTimeSchema(false);
 
 /** 開始 ≤ 終了か。どちらかが無ければ検査しない（DATE_ORDER・DATETIME_ORDER の判定用）。 */
 export function isOrdered<T extends string | Date>(
@@ -193,7 +229,11 @@ export const displayNameSchema = z
   .pipe(
     z.string().superRefine((s, ctx) => {
       if (s === '') ctx.addIssue({ code: 'custom', message: 'REQUIRED', input: s });
-      else if (CONTROL_CHARS.test(s) || s.includes('\n') || s.startsWith(ANONYMIZED_NAME_PREFIX)) {
+      else if (
+        hasForbiddenChars(s, false) ||
+        s.includes('\n') ||
+        s.startsWith(ANONYMIZED_NAME_PREFIX)
+      ) {
         ctx.addIssue({ code: 'custom', message: 'INVALID_FORMAT', input: s });
       } else if (codePointLength(s) > MAX_LENGTH.displayName) {
         ctx.addIssue({ code: 'custom', message: 'TOO_LONG', input: s });

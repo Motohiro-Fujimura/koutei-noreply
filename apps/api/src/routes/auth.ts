@@ -102,6 +102,13 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
   interface Attempt {
     key: string;
     settled: boolean;
+    /**
+     * 資格（パスワード・コード）の照合で「誤り」と分かったか。誤りの後は、想定外の例外で試行を返さない（SEC-065）：
+     * 誤った資格の失敗を記録するトランザクションが失敗しても、数えないまま終わらせないため。
+     * 正しい資格の後の例外（新パスワードのハッシュ化の混雑・成功のトランザクションの巻き戻し）は、
+     * 推測の回数にならないので、finally で返す（SEC-068）。
+     */
+    credentialWrong: boolean;
   }
 
   /** ロックの応答。ロック中の ID への試行は、接続元ごとにさらに絞る（SEC-005）。 */
@@ -122,16 +129,29 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
     const key = loginKey(user.loginId);
     const status = await reserveAttempt(prisma, key);
     if (status.locked) throw lockedError(req, status);
-    const attempt: Attempt = { key, settled: false };
+    const attempt: Attempt = { key, settled: false, credentialWrong: false };
     try {
       return await fn(attempt);
     } finally {
-      if (!attempt.settled) {
+      // 誤った資格の失敗として数えるもの以外は返す（照合の前の拒否・Argon2 の混雑・正しい資格の後の例外。SEC-065・068）。
+      if (!attempt.settled && !attempt.credentialWrong) {
         await refundAttempt(prisma, key).catch((err: unknown) => {
           s.logger.warn({ err, requestId: req.id }, 'refund of a reserved attempt failed');
         });
       }
     }
+  }
+
+  /**
+   * 照合の後の「数えない結果」（規則違反の新パスワード・登録コードが消えていた・初期パスワードの期限切れ）で、
+   * 確保した試行を明示して返す。例外のときの自動の返却（finally）とは別（SEC-065）。
+   */
+  async function releaseAttempt(req: FastifyRequest, attempt: Attempt): Promise<void> {
+    // 返却の失敗で、本来返す結果（401・400）を 500 に置き換えない。失敗は警告に残す（RV2-004）。
+    await refundAttempt(prisma, attempt.key).catch((err: unknown) => {
+      s.logger.warn({ err, requestId: req.id }, 'refund of a reserved attempt failed');
+    });
+    attempt.settled = true;
   }
 
   /**
@@ -185,6 +205,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
     attempt: Attempt,
     p: { action: AuditAction; reason: string; error: ErrorCode },
   ): Promise<never> {
+    attempt.credentialWrong = true; // 誤りの確定。以後の例外では試行を返さない（数えたまま残す）
     const locked = await prisma.$transaction(async (tx) => {
       const status = await recordFailure(tx, attempt.key);
       await writeAudit(tx, auditCtx(req), {
@@ -277,7 +298,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
       });
       throw new AppError('ACCOUNT_LOCKED', { retryAfterSeconds: reservation.retryAfterSeconds });
     }
-    const attempt: Attempt = { key, settled: false };
+    const attempt: Attempt = { key, settled: false, credentialWrong: false };
 
     try {
       // すべての分岐で Argon2 の照合をちょうど1回行う（存在しない ID・無効も同じ。SEC-015）。
@@ -288,6 +309,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
       );
 
       if (!usable || !passwordOk) {
+        attempt.credentialWrong = true; // 誤りの失敗を記録する途中の例外では、数えたまま残す（SEC-065）
         const status = await prisma.$transaction(async (tx) => {
           const st = await recordFailure(tx, key);
           await writeAudit(tx, auditCtx(req), {
@@ -319,7 +341,8 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
           targetId: user.id,
           reasonCode: 'initial_password_expired',
         });
-        throw new AppError('INITIAL_PASSWORD_EXPIRED'); // 確保した試行は finally で返る
+        await releaseAttempt(req, attempt); // 数えない結果（明示して返す）
+        throw new AppError('INITIAL_PASSWORD_EXPIRED');
       }
 
       const authUser: AuthUser = {
@@ -384,7 +407,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
       }
       return await respondWithSession(reply, { user: authUser, created });
     } finally {
-      if (!attempt.settled) {
+      if (!attempt.settled && !attempt.credentialWrong) {
         await refundAttempt(prisma, key).catch((err: unknown) => {
           s.logger.warn({ err, requestId: req.id }, 'refund of a reserved attempt failed');
         });
@@ -466,7 +489,8 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
             targetId: auth.user.id,
             reasonCode: 'policy',
           });
-          throw err; // 規則違反は失敗回数に数えない（確保した試行は返る）
+          await releaseAttempt(req, attempt); // 規則違反は失敗回数に数えない（明示して返す）
+          throw err;
         }
 
         const newHash = await s.hasher.hash(body.newPassword); // 重い計算はトランザクションの外
@@ -639,7 +663,8 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
           }
           // 登録コードの HMAC を定数時間で比べる（SEC-001）。誤りはログインの失敗回数に数える。
           const submitted = hashEnrollmentCode(config.auth.enrollCodeHmacKey, body.enrollmentCode);
-          if (!safeEqual(submitted, Buffer.from(row.mfaEnrollCodeHash))) {
+          const codeMatches = safeEqual(submitted, Buffer.from(row.mfaEnrollCodeHash));
+          if (!codeMatches) {
             return failCredential(req, reply, auth, attempt, {
               action: 'auth.mfa.enroll',
               reason: 'enroll_code_invalid',
@@ -791,7 +816,10 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
           if (outcome.kind === 'locked') {
             return rejectLockedAtSuccess(req, auth, 'auth.mfa.enroll', outcome.locked);
           }
-          if (outcome.kind === 'codeGone') throw new AppError('MFA_ENROLLMENT_CODE_EXPIRED'); // 試行は返る
+          if (outcome.kind === 'codeGone') {
+            await releaseAttempt(req, attempt); // 数えない結果（明示して返す）
+            throw new AppError('MFA_ENROLLMENT_CODE_EXPIRED');
+          }
           if (outcome.kind === 'reused') return fail('mfa_reused');
           attempt.settled = true;
           return respondWithSession(reply, {

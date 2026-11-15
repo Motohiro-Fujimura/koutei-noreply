@@ -12,6 +12,9 @@
 | 0.5 | 2026-11-15 | system-architect（設計リーダー） | インクリメント0のコードレビュー（`docs/05_review/レビュー記録_インクリメント0_コード.md`）の設計への確認を反映（承認済みの設計の範囲内の明確化）：実績日時の検査と範囲（2.1。RV0-004、データ編 J-8）、タブの復帰・画面の焦点の戻りは「操作」に数えず `GET /auth/session` を呼ばない（2.1・#3。RV0-013）、開発時の API のポート（2.1）、CSV の1行の列の改行の拒否（5.3。RV0-007、データ編 J-10）。**API の本数・HTTP のエラーコード（`code`）は変更なし（64本）**。CSV の行のエラー（5.4）に `TEXT_INVALID_CHAR` を追加（制御文字の検査の違反のコードが未定義だったため。互換のある追加） |
 | 0.6 | 2026-11-15 | system-architect（設計リーダー） | インクリメント1のレビュー（`docs/05_review/レビュー記録_インクリメント1_コード.md` 3.2・`_セキュリティ.md`）と実装メモ 5.4 を反映（承認済みの設計の範囲内の明確化）：段階の移行で絶対期限を引き継ぐ（2.1・2.7。B-20②）、ログイン系の回数制限に `/auth/reauth`（2.1。B-23）、回数制限の種別・保守モード・`no-store` は照合したルートで決める（2.1。SEC-052）、セッションごとの回数制限（2.1。SEC-053④）、ロックの判定の競合対策と管理者の失敗回数（4.1 の「ロックと失敗の数え方」・#1 ④。SEC-053・B-17）、降格でも第二要素を消す（#12。B-18）、書き込みの中で実行者を確かめ直す（4.2。RV1-007）、セッションのある要求の `ACCOUNT_LOCKED`・`INITIAL_PASSWORD_EXPIRED` はセッションの終了として扱う（2.6・4.2。RV1-005）。**API の本数・HTTP のエラーコード（`code`）は変更なし（64本）**。管理者の無効化・再有効化の再認証（SEC-056）は発注者の判断待ち（8章・`設計整合性チェック.md` C-26） |
 | 0.7 | 2026-11-15 | system-architect（設計リーダー） | PMO の決定（発注者が「他の判断は任せます」と一任したため、発注者に代わって決定。2026-11-15）を反映（`設計整合性チェック.md` 13章）：**C-26・SEC-056 は案 B**＝対象が管理者のとき、#13（無効化）・#14（再有効化）は再認証（#64）が必須で、`security.admin_event`（`admin_deactivated`・`admin_reactivated`）を記録（2.6・2.8・#64・4.2・`securityEvents` の `kind`・8章）。**C-09・Q-06**：漏えい照会は stg・本番から許可、本番は `PWNED_PASSWORDS_ENABLED` の明示と `https:` の URL が必須（#4）。よく使われるパスワードの一覧は約10万件（SecLists 案、要確認。#4）。C-27 は ADR-011 の案 A（A-7）。**API の本数（64本）・HTTP のエラーコード（`code`）は変更なし**。`security.admin_event` の `detail.event` と `securityEvents[].kind` の値が2つ増える（互換のある追加） |
+| 0.8 | 2026-11-15 | system-architect（設計リーダー） | インクリメント2の実装メモ 5.6（B-36〜B-51）・5.1（W2-1〜W2-16）とセキュリティのレビュー §9（SEC-066）を反映（`設計整合性チェック.md` 14章）。**PMO の決定（発注者の一任により、発注者に代わって決定。2026-11-15）**：①お知らせの「削除」は表示の終了（`PATCH` で `displayUntil` を現在に）で行い、`DELETE` の API は設けない。API の操作では物理削除しない（4.7。B-47・W2-5）。②#28 の各工程に `taskCount`（削除されていない所属タスクの件数）を加える（4.3。W2-4。実装は後のラウンド）。③#26 の無効・匿名化済みの利用者は 400 `VALIDATION_FAILED`（`USER_INACTIVE`）のまま。2.6 の `USER_ANONYMIZED` から「メンバー追加」を外した（B-39）。明確化：利用者ごとの制限はタスクごと・上限は DB の確保が保証（2.1。SEC-066）、判定の順序（2.8。B-38）、変更なしの PATCH・削除済みへの操作・クエリの検査・並べ替え（2.1・2.6。B-41〜B-44）、お知らせの並び・日時・警告（4.7。B-46）、設定の削除の検査の順・件数の拡張メンバー（2.6・4.7。B-48）、権限表の範囲・実行者の読み直し（2.8。B-36・B-50）、メンバー一覧の範囲（4.3。B-40）。**API の本数（64本）・HTTP のエラーコード（`code`）は変更なし**。`taskCount` は応答へのキーの追加（互換あり） |
+| 0.9 | 2026-11-15 | system-architect（設計リーダー） | インクリメント2のレビュー（`docs/05_review/レビュー記録_インクリメント2_コード.md`・`_セキュリティ.md`）に対する **PMO の決定（発注者の一任により、発注者に代わって決定。2026-11-15）** を反映（`設計整合性チェック.md` 15章）。①**RV2-002：状態・区分の一括保存の API を追加**（**#65 `PUT /settings/statuses`・#66 `PUT /settings/categories`**。管理者のみ。全件を表示順に送り、1トランザクションで全部か0件を反映。送らなかった行は論理削除。4.7）。**API は64本→66本**。単体の #45〜#52 は残す。②**SEC-071**：#56 に `endNow: true`（サーバーの時刻で表示を終える。予約は開始も現在の1秒前にする）、お知らせの登録・編集の監査に本文を残す（4.7）。③**SEC-069**：受け付けない文字（双方向の制御文字・ゼロ幅の文字・U+2028/2029）を 2.6.1・5.3・5.4 に追加。④**SEC-074**：#22 の監査 `project.update`（4.3）。⑤**SEC-076**：区分・工程の数に上限を設けないこと（並べ替え・一括保存の 1,000 件だけ）を明記（2.1・4.3・4.7）。⑥**RV2-005(c)**：#1〜#18・#64 の権限表への移行はインクリメント3（2.8）。権限表の説明（2.8）と本数（3章）を更新。HTTP のエラーコード（`code`）は増えない（既存のコードを使う）。入力の検査の厳格化（③）は最初のリリースの前のため、2.4 の「破壊的な変更」には当たらない |
+| 0.10 | 2026-11-15 | system-architect（設計リーダー） | v0.9 で残した要判断（`設計整合性チェック.md` 15.4）への **PMO の決定（発注者の一任により、発注者に代わって決定。2026-11-15）** を反映（同 15.5）：①#65・#66 の要求に **`baseCursor`（必須）**。要求にない有効な行が `baseCursor` より後に作られた・変更されていれば 409（4.7）。番号は #65＝状態・#66＝区分で確定。②メモの受け付けない文字は複数行の集合（CSV のメモの列も。5.3）。③終了済みのお知らせへの `endNow` は変更なしの 200（4.7）。④予約の判定 `displayFrom >= now` を確認。API の本数（66本）・エラーコードは変わらない |
 
 - 入力：基本設計書 v0.1（10章・5.7・14.1）、ADR-003・005・009、要件定義書 v0.5（4.1 権限表・6章・付録A）、`詳細設計_データ.md`（以下「データ編」）。
 - 基本設計・ADR の決定に従う。変える必要がある点は **7章「基本設計への変更提案」** にだけ書く（データ編の3章の提案 P-1〜P-9 と通し番号）。
@@ -53,16 +56,20 @@
 | 未入力 | `null`。空文字列は未入力として扱わず、`REQUIRED` か `INVALID_FORMAT` にする |
 | 更新の意味 | `PATCH` は項目を **省略＝変更なし／`null`＝未入力にする**（JSON Merge Patch 相当。必須項目に `null` は `REQUIRED`） |
 | 未知の項目 | リクエストの未知のキーは 400 `VALIDATION_FAILED`（`UNKNOWN_FIELD`）。入力ミスの早期発見のため。レスポンスの未知のキー・未知の列挙値は、クライアントが無視する（2.4） |
-| 版番号 | 版管理するリソースの更新（`PATCH`・`PUT`・操作の `POST`）は **ボディに `version`（整数、必須）**。`DELETE` はボディを持たないので **クエリ `?version=`（必須）**。不一致は 409 `VERSION_CONFLICT` |
+| 版番号 | 版管理するリソースの更新（`PATCH`・`PUT`・操作の `POST`）は **ボディに `version`（整数、必須）**。`DELETE` はボディを持たないので **クエリ `?version=`（必須）**。不一致は 409 `VERSION_CONFLICT`。**v0.8（B-43）：`?version=` の欠落・形式の誤り・範囲外は `MALFORMED_REQUEST` でなく 400 `VALIDATION_FAILED`**（`errors[]` の `field` は `version`、`code` は `REQUIRED`・`INVALID_FORMAT`・`OUT_OF_RANGE`。画面が項目つきで扱えるため） |
+| 変更なしの更新（v0.8、B-41） | `PATCH` で値が何も変わらない要求（同じ値だけ・`version` だけ）は、**版の照合はしたうえで、版を進めずに現在の内容を返す**（200。変更番号・変更履歴・監査ログも増やさない。A-4 の具体化。ユーザー〔B-25②〕・プロジェクト・工程・状態・区分・期限間近日数・お知らせで共通）。操作の `POST` も、すでにその状態なら同じ扱い：復元（#24）はアーカイブ中でないプロジェクトに 200（変更なし）。ただしアーカイブ（#23）は、アーカイブ済みなら 409 `PROJECT_ARCHIVED`（アーカイブ中への書き込みの共通の規則が先。2.8 の 6） |
+| 削除済みへの操作（v0.8、B-42） | 論理削除した工程・状態・区分への `PATCH`・`DELETE`・並べ替えの指定は、404 でなく **409 `VERSION_CONFLICT`（`conflict.deleted = true`、`current = null`）**。画面は競合のダイアログで「削除されたため、操作できません。」を出す（画面編 5.4）。存在しない ID・UUID でない ID は 404。お知らせには削除の操作がない（4.7） |
+| クエリの検査（v0.8、B-43） | クエリの真偽値（`moveTasksToNone`・`includeArchived`）は文字列 `true`／`false` だけ（ほかは `INVALID_FORMAT`）。未知のクエリは `UNKNOWN_FIELD`。いずれも 400 `VALIDATION_FAILED`。`limit`・`offset` の範囲は 2.3 |
 | 認証 | Cookie `__Host-sid`（HttpOnly・Secure・SameSite=Lax・Path=/）。セッションはサーバー側（DES-037）。ログイン・ログアウト・パスワード変更・第二要素の確認・登録の完了でセッション ID を新しく発行する（固定化の防止）。**v0.6（B-20②）：段階の完了（第二要素の確認・初回のパスワード変更・登録の完了）でセッションを作り直すときは、絶対期限（12時間）を最初のログインのセッションから引き継ぐ**（段階ごとに12時間が延びない）。制限状態の15分は、作り直したセッションの作成時刻から数える（段階ごと。2.7）。`ok` の状態での任意のパスワード変更（#4）も、作り直すセッションは元のセッションの絶対期限を引き継ぐ |
 | CSRF | `POST`・`PUT`・`PATCH`・`DELETE` は、ヘッダー `X-CSRF-Token`（ログイン・`GET /auth/session` の応答の `csrfToken`）がセッションのものと一致しなければ 403 `CSRF_TOKEN_INVALID`。**加えて**、`Origin`（なければ `Sec-Fetch-Site`）が同一オリジンであることを検査（多層の防御）。`POST /auth/login` は CSRF トークンを持たない時点のため Origin の検査だけ。方式は security-auditor が妥当と回答。制作で対応：SEC-014（変更系で `Origin` と `Sec-Fetch-Site` の両方がなければ拒否、トークンは定数時間で比較） |
 | キャッシュ | `/api/` のすべての応答に `Cache-Control: no-store`（**v0.6、SEC-052：付けるかどうかは生の `req.url` でなく、照合したルート〔下の「ルートによる判定」〕で決める。照合できない要求〔404〕の応答にも付ける**）。応答ヘッダーに `X-Request-Id`（サーバーが生成した UUID。エラー本文の `requestId` と同じ）と `X-Api-Version: 1` |
 | 操作に数えない要求 | `GET /sync`、`GET /notices/active`、`GET /healthz` は **無操作60分の判定を延ばさない**（セッションの `last_activity_at` を更新しない。NFR-009、ADR-003）。それ以外は操作に数える（更新は60秒に1回まで）。**ログイン期限の予告の［続ける］は `GET /auth/session` を呼んで延長する**（延長専用の API は設けない。v0.2、整合性チェック D-03）。**v0.5（RV0-013）：タブの切り替え・ウィンドウの焦点が戻ることは「操作」に数えない**。画面は焦点の戻りで `GET /auth/session` を呼ばない（取り直しの自動化〔`refetchOnWindowFocus`〕を `GET /auth/session` では使わない）。焦点が戻ったときの状態の再確認は `GET /sync`（操作に数えない。401・403 で失効・制限状態がわかる）に任せる |
 | 開発時の入口（v0.5） | 開発時の API は `http://localhost:3000`（環境変数 `PORT`）。画面の開発サーバー（Vite）が `/api` を同じオリジンのまま転送する（CORS を使わない構成と Origin の検査を開発時も再現する。実装メモ W-3）。stg・本番は ALB の配下で同一オリジン |
-| 試行回数の制限 | 接続元ごと：ログイン系（`/auth/login`・`/auth/mfa/*`・`/auth/password`・**`/auth/reauth`**〔v0.6、B-23。TOTP の照合で #5 と同じ性質〕）は1分あたり20回、その他は1分あたり600回を目安に 429 `RATE_LIMITED`（`Retry-After`）。台数ごとのメモリ上の数え方でよい（正確さより攻撃の遅延が目的。ADR-003。security-auditor が了承）。制作で対応：SEC-004（接続元 IP は ALB が付ける `X-Forwarded-For` の右端の値だけを使い、信頼するホップ数を1に固定（v0.4）。タスクは ALB のセキュリティグループからしか受け付けないため、右端の値は ALB が付けたものになる）、SEC-003（Argon2 の同時実行の上限と待ち行列、CSV 解析は worker thread、CSV 出力は利用者ごとに同時1本・分あたりの回数制限）、SEC-005（ロック中の ID への試行を接続元ごとにさらに絞る）。**v0.6（SEC-053④）：接続元に頼らない制限として、`/auth/mfa/*`（#5・#6・#7）と `/auth/reauth`（#64）は、セッションごと（セッションがなければ利用者 ID ごと）に同時1件・1分あたり5件を目安に 429 `RATE_LIMITED`（`Retry-After`）**。超えた要求は照合せず、失敗回数に数えない。台数ごとのメモリでよい（主の防御は 4.1 の「ロックと失敗の数え方」の、同時の要求を含めて5回までの条件） |
+| 試行回数の制限 | 接続元ごと：ログイン系（`/auth/login`・`/auth/mfa/*`・`/auth/password`・**`/auth/reauth`**〔v0.6、B-23。TOTP の照合で #5 と同じ性質〕）は1分あたり20回、その他は1分あたり600回を目安に 429 `RATE_LIMITED`（`Retry-After`）。台数ごとのメモリ上の数え方でよい（正確さより攻撃の遅延が目的。ADR-003。security-auditor が了承）。制作で対応：SEC-004（接続元 IP は ALB が付ける `X-Forwarded-For` の右端の値だけを使い、信頼するホップ数を1に固定（v0.4）。タスクは ALB のセキュリティグループからしか受け付けないため、右端の値は ALB が付けたものになる）、SEC-003（Argon2 の同時実行の上限と待ち行列、CSV 解析は worker thread、CSV 出力は利用者ごとに同時1本・分あたりの回数制限）、SEC-005（ロック中の ID への試行を接続元ごとにさらに絞る）。**v0.6（SEC-053④）：接続元に頼らない制限として、`/auth/mfa/*`（#5・#6・#7）と `/auth/reauth`（#64）は、利用者ごと（v0.8 で v0.6 の「セッションごと（セッションがなければ利用者 ID ごと）」を改めた。実装 B-29 は利用者 ID で数える。同じ利用者の複数のセッション・複数の接続元をまとめて数えるため、セッションごとより厳しい）に同時1件・1分あたり5件を目安に 429 `RATE_LIMITED`（`Retry-After`）**。超えた要求は照合せず、失敗回数に数えない。台数ごとのメモリでよい（主の防御は 4.1 の「ロックと失敗の数え方」の、同時の要求を含めて5回までの条件）。**v0.8（SEC-066）：この利用者ごとの制限は ECS のタスク（1台）ごとのメモリにあり、タスクが k 台なら同時の件数は最大 k 件、1分あたりは最大 5k 件になりうる。上限は DB の確保（データ編 2.2.3 の予約。失敗＋照合中が5件まで）が保証するため、安全性は保たれる（この制限は補助）。台数を増やしてもこの性質は変わらない** |
 | 保守中 | 保守モードのとき、`/api/v1` の全 API が 503 `MAINTENANCE`（`Retry-After`）。`GET /notices/active` と `GET /healthz` は除く。**v0.6（SEC-052）：対象かどうかは照合したルートで決める**（下の行） |
 | ルートによる判定（v0.6、SEC-052） | 回数制限の種別（ログイン系・その他）、保守モードの対象、`no-store` の付与、操作に数えるか、認可の方針は、**ルーターが照合したルート**（ルートの型。例 `/api/v1/auth/login`。Fastify の `req.routeOptions.url`、またはルートの宣言 `config.policy` に持たせた種別）で決める。**デコードしていない生の URL（`req.url`）の前方一致・文字列比較で決めない**（ルーターはパーセントデコードしてから照合するため、`/api/v1/auth/%6Cogin` が本物のルートに届くのに判定だけを外せる）。照合できない要求は、回数制限は「その他」、`no-store` は付ける。試験：`%6C`・`%61` などでエンコードしたパスでも、ログイン系の制限・保守の 503・`no-store` が掛かること |
 | 冪等性 | 作成系に冪等キーは設けない（20人規模。二重送信は画面側で防ぐ）。ただし `POST /projects/{id}/members` と `DELETE …/members/{userId}` は再実行しても結果が同じ |
+| 並べ替え（v0.8、B-44。#30・#47・#51 に共通） | 要求の `items` は **現在の有効な全件**（重複・他のプロジェクトの工程・削除済みを含まない）を新しい順に、各行の `version` つきで送る。一致しなければ 400 `VALIDATION_FAILED`（`errors[]` の `field` は `items`、`code` は `ORDER_MISMATCH`）。版が1つでも違えば 409 `VERSION_CONFLICT`（最初に違った行の最新の内容つき）。`sort_order` は **1 からの連番に振り直し**（削除で歯抜けになった番号も詰める）、**番号が変わる行だけ版を上げる**。`items` は最大 **1,000 件**（超えれば `TOO_LONG`）。更新は件数に比例する往復をロックの中で行わない（1文）。応答は更新後の全件。工程の並べ替えは変更履歴に残さない（A-10・データ編 2.10）。状態・区分の並べ替えは、並びが変わったときだけ監査ログ（`settings.*.reorder`）。**v0.9（SEC-076。PMO の決定）：区分の数・1プロジェクトの工程の数には上限を設けない**。件数の上限は、並べ替え（#30・#47・#51）と一括保存（#65・#66）の `items` の 1,000 件だけである（1,000 件を超えると並べ替え・一括保存ができなくなるが、20名規模の運用では起こらないものとして受け入れる）。状態は業務規則の 2〜10 個 |
 
 ### 2.2 共通のリソース形（レスポンス）
 
@@ -77,6 +84,7 @@ type Project = {
   createdAt; updatedAt; lastUpdatedBy: UserRef|null; version: number;
 };
 type Process = { id; projectId; name; sortOrder: number; version: number; updatedAt; lastUpdatedBy: UserRef|null };
+type ProcessListItem = Process & { taskCount: number };   // v0.8（W2-4）：工程一覧（#28）だけの形。削除されていない所属タスクの件数
 
 // 一覧・詳細で共通のタスクの形。詳細（GET /tasks/{id} ほか）には memo・createdBy・createdAt も入る
 type TaskListItem = {
@@ -178,7 +186,7 @@ HTTP ステータスごとの `code`。★は ADR-009 の例にない追加。
 | HTTP | `code` | 意味・使う場面 |
 |------|--------|---------------|
 | 400 | `VALIDATION_FAILED` | 入力条件の違反（REQ-014）。`errors[]` の `code` は 2.6.1 |
-| 400 | `MALFORMED_REQUEST` ★ | JSON として読めない、必須のボディ・パラメータがない、クエリの形式が不正 |
+| 400 | `MALFORMED_REQUEST` ★ | JSON として読めない、必須のボディがない、要求の形そのものが不正。**v0.8（B-43）：名前の決まったクエリ（`version`・`moveTasksToNone`・`includeArchived`・`limit`・`offset` など）の欠落・形式の誤りと未知のクエリは、項目つきの `VALIDATION_FAILED`** |
 | 400 | `CSV_VALIDATION_FAILED` | CSV の検査エラー（REQ-049）。`errors[]` に行ごと。CSV のエラーコードは 5.4 |
 | 400 | `IMPORT_MAPPING_INCOMPLETE` ★ | 担当者名の対応付けが一致しない名前すべてに指定されていない（確定前） |
 | 400 | `IMPORT_MEMO_OVERFLOW` ★ | 移行元の担当者名をメモに追記するとメモが 2,000 文字を超える行がある（`errors[]` に行） |
@@ -200,15 +208,15 @@ HTTP ステータスごとの `code`。★は ADR-009 の例にない追加。
 | 404 | `NOT_FOUND` | 対象がない、または **参照できない**（メンバーでないプロジェクトのタスクなど。存在を知らせない。NFR-010） |
 | 409 | `VERSION_CONFLICT` | 版番号の不一致、削除済み（`conflict.deleted`）。2.5 |
 | 409 | `PROJECT_ARCHIVED` | アーカイブ中のプロジェクトへの書き込み（読み取り専用。REQ-008）。**ADR-009 は 403 の行に書くが、基本設計 DES-006 に従い 409**（データ編 3章 P-4） |
-| 409 | `STATUS_IN_USE` | タスクが残る状態の削除（REQ-017） |
+| 409 | `STATUS_IN_USE` | タスクが残る状態の削除（REQ-017）。件数は problem の最上位の `taskCount`（v0.8、B-48） |
 | 409 | `STATUS_COUNT_OUT_OF_RANGE` ★ | 状態を2段階未満・11段階以上にする操作（REQ-017） |
 | 409 | `STATUS_DONE_REQUIRED` ★ | 完了扱いの状態が0になる操作（データ編 J-2） |
-| 409 | `CATEGORY_IN_USE` | プロジェクトが使っている区分の削除（REQ-020） |
-| 409 | `PROCESS_HAS_TASKS` ★ | 所属タスクのある工程の削除で、`moveTasksToNone=true` の指定がない（`taskCount`。REQ-013） |
+| 409 | `CATEGORY_IN_USE` | プロジェクトが使っている区分の削除（REQ-020）。件数は problem の最上位の `projectCount`（アーカイブ中も数える。v0.8、B-48） |
+| 409 | `PROCESS_HAS_TASKS` ★ | 所属タスクのある工程の削除で、`moveTasksToNone=true` の指定がない（problem の最上位の `taskCount`。削除済みのタスクは数えない。REQ-013） |
 | 409 | `DUPLICATE_VALUE` ★ | 一意制約の違反（ログイン ID・表示名・プロジェクト名・区分名・状態名・工程名）。`errors[]` に項目 |
 | 409 | `POSITION_STALE` ★ | かんばんの移動で、前後に指定したカードがもうその列にない・順序が合わない。画面は最新を読み込む（DES-065） |
 | 409 | `USER_ACTIVE` ★ | 有効な利用者の匿名化 |
-| 409 | `USER_ANONYMIZED` ★ | 匿名化済みの利用者への編集・再有効化・メンバー追加 |
+| 409 | `USER_ANONYMIZED` ★ | 匿名化済みの利用者への編集（#12）・無効化（#13）・再有効化（#14）・パスワード再設定（#15）・匿名化（#17）（B-25⑤）。**v0.8（B-39。PMO の決定）：「メンバー追加」を外した**。匿名化済みの利用者は必ず無効なので、メンバー追加（#26）は無効な利用者と同じ 400 `VALIDATION_FAILED`（`errors[]` の `userId`・`USER_INACTIVE`）になる |
 | 409 | `MFA_ALREADY_ENROLLED` ★ | 登録済みの管理者が登録を始めた |
 | 409 | `MFA_ENROLLMENT_NOT_STARTED` ★ | 登録の開始前に確認コードを送った |
 | 409 | `IMPORT_EXPIRED` ★ | 取り込みの一時データが期限（24時間）切れ・破棄済み |
@@ -224,7 +232,7 @@ HTTP ステータスごとの `code`。★は ADR-009 の例にない追加。
 
 **2.6.1 項目単位のコード（`VALIDATION_FAILED` の `errors[].code`）**
 
-`REQUIRED`（必須が空）、`INVALID_TYPE`（型が違う）、`INVALID_FORMAT`（形式が不正：日付・日時・工数・UUID・制御文字）、`TOO_LONG`、`TOO_SHORT`、`OUT_OF_RANGE`（範囲外：工数・進捗率・日数・日付の範囲）、`DECIMAL_SCALE`（工数が小数第3位以下）、`DATE_ORDER`（予定終了日 < 予定開始日、プロジェクトの終了日 < 開始日）、`DATETIME_ORDER`（実績終了 < 実績開始）、`INVALID_REFERENCE`（状態・工程・区分・利用者がない／削除済み）、`NOT_A_MEMBER`（担当者がプロジェクトのメンバーでない）、`USER_INACTIVE`（無効・匿名化済みの利用者）、`UNKNOWN_FIELD`、`DUPLICATE`（`DUPLICATE_VALUE` の項目）、`ORDER_MISMATCH`（並べ替えの一覧が現在の全件と一致しない）。パスワードの条件：`PASSWORD_TOO_SHORT`・`PASSWORD_TOO_LONG`・`PASSWORD_NEEDS_LETTER_AND_DIGIT`・`PASSWORD_SAME_AS_LOGIN_ID`・`PASSWORD_SAME_AS_CURRENT`・`PASSWORD_TOO_COMMON`・`PASSWORD_BREACHED`（NFR-008。メッセージは条件を具体的に書く）。
+`REQUIRED`（必須が空）、`INVALID_TYPE`（型が違う）、`INVALID_FORMAT`（形式が不正：日付・日時・工数・UUID・制御文字。**v0.9（SEC-069）：双方向の制御文字・ゼロ幅の文字・行と段落の区切り〔U+2028・U+2029〕を含む文字列も**。範囲はデータ編 2.12(1) の「受け付けない文字」）、`TOO_LONG`、`TOO_SHORT`、`OUT_OF_RANGE`（範囲外：工数・進捗率・日数・日付の範囲）、`DECIMAL_SCALE`（工数が小数第3位以下）、`DATE_ORDER`（予定終了日 < 予定開始日、プロジェクトの終了日 < 開始日）、`DATETIME_ORDER`（実績終了 < 実績開始）、`INVALID_REFERENCE`（状態・工程・区分・利用者がない／削除済み）、`NOT_A_MEMBER`（担当者がプロジェクトのメンバーでない）、`USER_INACTIVE`（無効・匿名化済みの利用者）、`UNKNOWN_FIELD`、`DUPLICATE`（`DUPLICATE_VALUE` の項目）、`ORDER_MISMATCH`（並べ替えの一覧が現在の全件と一致しない）。パスワードの条件：`PASSWORD_TOO_SHORT`・`PASSWORD_TOO_LONG`・`PASSWORD_NEEDS_LETTER_AND_DIGIT`・`PASSWORD_SAME_AS_LOGIN_ID`・`PASSWORD_SAME_AS_CURRENT`・`PASSWORD_TOO_COMMON`・`PASSWORD_BREACHED`（NFR-008。メッセージは条件を具体的に書く）。
 
 ### 2.7 セッションの状態と、状態による制限（DES-053）
 
@@ -279,7 +287,7 @@ stateDiagram-v2
 | 重要な管理操作の前の再認証（v0.3、SEC-007） | ○(MFA) | 対象外（呼ぶと 403） | 対象外（呼ぶと 403） | 64 |
 | ユーザーの匿名化（NFR-020） | ○ | × | × | 17 |
 | 担当者の選択・絞り込み用の名簿 | ○（全員） | ○（共有プロジェクトの人） | ○（同左） | 18 |
-| 状態・区分・期限間近日数の設定（4.1） | ○ | × | × | 45〜53 |
+| 状態・区分・期限間近日数の設定（4.1。v0.9：一括保存 #65・#66 を含む） | ○ | × | × | 45〜53・65・66 |
 | 設定の参照（状態・区分・期限間近日数） | ○ | ○ | ○ | 44 |
 | お知らせの登録・編集・一覧（管理） | ○ | × | × | 54〜56 |
 | お知らせの表示（全画面・ログイン前） | 認証なしで ○ | ○ | ○ | 8 |
@@ -308,12 +316,21 @@ stateDiagram-v2
 6. アーカイブ中か（書き込み）→ 409 `PROJECT_ARCHIVED`
 7. 入力検査 → 400。版番号の照合 → 409
 
+**判定の順序の具体化（v0.8、B-38。実装と照合して一致を確認）**：
+
+| 対象 | 順序 |
+|------|------|
+| プロジェクトに属する書き込み（#22〜#24・#26・#27・#29〜#32） | 1〜4a（ガード：回数制限 → セッション → 状態 → CSRF → 権限 → 再認証）→ 実行者の読み直し（下の B-50）→ **対象の存在（404。管理者以外はメンバーでなくても 404＝5）→ アーカイブ中（409 `PROJECT_ARCHIVED`＝6）→ 入力の検査（400＝7）→ 版番号（409 `VERSION_CONFLICT`＝7）**。したがってアーカイブ中のプロジェクトには、本文が空でも版が古くても 409 `PROJECT_ARCHIVED` が返る（例外は復元 #24）。入力の検査は書き込みのロックを取る前に済ませ、違反の応答だけをこの順序まで遅らせてよい（ロックの中で CPU の処理をしない） |
+| アーカイブの概念がない管理者の書き込み（設定 #45〜#53・#65・#66・お知らせ #55・#56） | ガード → 実行者の読み直し → **入力の検査（400）→ 対象の存在（404）→ 版番号（409）**。いずれも管理者専用の API で、存在を伏せる必要がない（2.6 の `FORBIDDEN` の行と同じ考え方）ため、入力の検査を先にしてよい |
+| 共通 | パスの ID が UUID の形でなければ 404（2.1）。業務規則の 409（`STATUS_IN_USE` など）は版番号の照合の後（4.7 #48 の順） |
+
 - 権限（4）がメンバー（5）より先のため、閲覧者が書き込み API を呼ぶと、メンバーかどうかにかかわらず 403 になる。これは操作の種類の話で、資源の存在を漏らさない。
-- 権限の表（4.1）は共有パッケージの1つの表（`permissions.ts`）で持ち、判定はこの表を参照する。権限表の全セル（○・×）× 3権限の自動試験を作る（NFR-010・REQ-005）。
+- 権限の表（4.1）は共有パッケージの1つの表（`permissions.ts`）で持ち、判定はこの表を参照する。権限表の全セル（○・×）× 3権限の自動試験を作る（NFR-010・REQ-005）。**v0.8（B-36）の状況**：表と全セルの試験（未ログイン・制限状態・CSRF なしを含む）は #8・#19〜#32・#44〜#56 で済み。#1〜#7・#9〜#18・#64 は各ルートの宣言のままで、表へ移して試験を広げる作業は後続のインクリメントで行う（完了条件はこの行のまま：最終的に全64本）。**v0.9（PMO の決定）**：①新しい #65・#66 は最初から表に載せ、全セルの試験の対象にする（表は 30 行）。②**#1〜#7・#9〜#18・#64 の表への移行は、インクリメント3で行う**（RV2-005(c)）。完了条件は **全66本** が表にあり、全セルの試験があること。
+- **実行者の読み直し（v0.8、B-50。4.2 の RV1-007 を広げた）**：管理者だけの書き込みは **すべて**（ユーザー管理に加え、プロジェクトの作成・編集・アーカイブ・復元・メンバー、工程、設定、お知らせ）、書き込みのトランザクションの最初（直列化のロックの中）で実行者がまだ有効な管理者かを読み直し、そうでなければ 403 `FORBIDDEN`（共通部品 `assertActorStillAdmin`）。
 
 ## 3. エンドポイント一覧（DES-054〜063）
 
-全 **64 本**（`/api/v1` 配下。ほかに `/healthz`。v0.3 で #64 を追加）。権限の略号：**A**＝管理者、**M**＝担当者（メンバーのプロジェクト）、**V**＝閲覧者（同）、**全**＝ログイン済みの全員（状態が `ok`。範囲は各 API）、**公**＝認証なし。状態による制限（2.7）がある API は「状態」の列に書く。
+全 **66 本**（`/api/v1` 配下。ほかに `/healthz`。v0.3 で #64、**v0.9 で #65・#66**〔状態・区分の一括保存。RV2-002〕を追加）。権限の略号：**A**＝管理者、**M**＝担当者（メンバーのプロジェクト）、**V**＝閲覧者（同）、**全**＝ログイン済みの全員（状態が `ok`。範囲は各 API）、**公**＝認証なし。状態による制限（2.7）がある API は「状態」の列に書く。
 
 | # | メソッド | パス | 概要 | 権限 | DES | 対応 REQ / NFR |
 |---|---------|------|------|------|-----|--------------|
@@ -381,11 +398,13 @@ stateDiagram-v2
 | 62 | POST | `/csv-imports/{id}/commit` | 取り込みの確定（全件か0件） | A（本人） | DES-063 | REQ-049、REQ-052 |
 | 63 | DELETE | `/csv-imports/{id}` | 取り込みの破棄 | A（本人） | DES-063 | REQ-048 |
 | 64 | POST | `/auth/reauth` | 重要な管理操作の前の再認証（TOTP の再入力。v0.3） | A（`ok`） | DES-054 | REQ-059、SEC-007 |
+| 65 | PUT | `/settings/statuses` | 状態の一括保存（全件を表示順に。1トランザクション。v0.9、RV2-002） | A | DES-059 | REQ-017、NFR-014 |
+| 66 | PUT | `/settings/categories` | 区分の一括保存（同上。v0.9、RV2-002） | A | DES-059 | REQ-020、NFR-014 |
 
-**分類別の本数**（v0.3：認証が 8 になり合計 64）：認証 7、ユーザー 10、プロジェクト・メンバー・工程 14、タスク（登録・編集・移動・削除・詳細）5、一覧とビュー 4（`GET /tasks`・かんばん・ガント・ダッシュボード）、変更履歴 2、設定 10、お知らせ 4（うち表示用の公開 1）、変更確認 1、CSV 出力 1、CSV 取り込み 5（合計 63）。
+**分類別の本数**（v0.9：設定が 12 になり合計 66。v0.8 までのこの行は「認証 7・合計 63」と書いていたが、#64 を数え落としていたため直した）：認証 8、ユーザー 10、プロジェクト・メンバー・工程 14、タスク（登録・編集・移動・削除・詳細）5、一覧とビュー 4（`GET /tasks`・かんばん・ガント・ダッシュボード）、変更履歴 2、設定 12、お知らせ 4（うち表示用の公開 1）、変更確認 1、CSV 出力 1、CSV 取り込み 5（合計 66）。
 
 - `GET /tasks/export` は `GET /tasks/{id}` と衝突しない（Fastify は静的なパスを優先する。`export` は UUID ではないため）。
-- 画面からの推定：SCR-04＝4、SCR-02・03＝5〜7、SCR-05＝43、SCR-06＝33・58、SCR-07＝41・37、SCR-08＝42・36、SCR-09＝34〜39、SCR-10＝19・20、SCR-11＝21〜32、SCR-12＝40、SCR-13＝59〜63、SCR-14＝9〜18、SCR-15＝44〜53、SCR-16＝54〜56、全画面共通のお知らせ＝8、自動反映＝57。
+- 画面からの推定：SCR-04＝4、SCR-02・03＝5〜7、SCR-05＝43、SCR-06＝33・58、SCR-07＝41・37、SCR-08＝42・36、SCR-09＝34〜39、SCR-10＝19・20、SCR-11＝21〜32、SCR-12＝40、SCR-13＝59〜63、SCR-14＝9〜18、SCR-15＝44・53・65・66（v0.9。状態・区分タブの［変更を保存］は #65・#66。#45〜#52 は API として残るが、SCR-15 は使わない）、SCR-16＝54〜56、全画面共通のお知らせ＝8、自動反映＝57。
 
 ## 4. エンドポイント詳細
 
@@ -473,7 +492,8 @@ DB の規則はデータ編 2.2.3（J-13・J-14）、方式の判断は ADR-011�
 | 同時の要求（SEC-053） | **同時の要求を含めて、ロックの期間外に照合されるのは連続5回まで**。照合の前に試行を数える（予約）か、キーごとに「ロックの確認 → 照合 → 記録」を直列にする。5回目の失敗の確定で15分ロックし、以後の照合はしない（`ACCOUNT_LOCKED`） |
 | 成功の確定 | 成功を確定するトランザクションの中でロックを確かめ直し（`FOR UPDATE`）、ロック中なら成功にしない（`ACCOUNT_LOCKED`。セッションの発行・状態の前進・`totp_last_step`・`reauth_at` の更新を戻す） |
 | 成功で回数を消す時（B-17） | 担当者・閲覧者：#1・#4 の成功。**管理者：#5・#7 の成功だけ**（#1・#4・#64 の成功では消さない）。予約の方式で、消さない成功のときは予約した1を戻す |
-| 接続元に頼らない制限（SEC-053④） | #5・#6・#7・#64 はセッションごとに同時1件・1分あたり5件（2.1） |
+| 接続元に頼らない制限（SEC-053④） | #5・#6・#7・#64 は利用者ごとに同時1件・1分あたり5件（2.1）。**ECS のタスクごとのメモリで数える補助の制限で、上限は上の「同時の要求」の DB の確保が保証する**（v0.8、SEC-066） |
+| 採用した方式（v0.8、実装メモ B-29・B-37） | **予約**（照合の前に1文の UPSERT で試行を確保。失敗＋照合中が5件あれば、その場でロックして断る）。照合が済んだ試行（`verified`）は、明示した「数えない結果」（初期パスワードの期限切れ・規則違反の新パスワード・登録コードの消失）と、成功のトランザクションの中の返却だけで戻す。照合の後の例外では戻さない（SEC-065） |
 | 5回目の失敗の応答 | セッションのある要求（#4〜#7・#64）は、このセッションを削除し Cookie も消して 401 `ACCOUNT_LOCKED`（本文に `retryAfterSeconds`、ヘッダーに `Retry-After`）。画面は SCR-01 へ移す（2.7） |
 | 運用への影響（運用手順書へ） | 管理者の誤りは第二要素の成功まで積み重なる（パスワードを4回誤った後に確認コードを1回誤るとロック）。行は最後の失敗から24時間で定期削除（データ編 2.11）。ロックは15分で解けるほか、他の管理者のパスワード再設定（#15）で解除できる。**ログイン ID を知る者が5回誤れば、その管理者を15分締め出せる**（ログイン・再認証・パスワード変更）。分析と対策の案は ADR-011 |
 - 試験：誤ったコード・パスワードを20件同時に送っても照合は5件以下で、ロック後の正しい値は拒否されること（#1・#5・#64）。管理者の「ログイン → 4回誤る → ログインし直す → 1回誤る」でロックされること（B-17）。
@@ -495,7 +515,7 @@ type User = {
 | 10 | `POST /users` | `{ loginId, displayName, role, initialPassword }` | 201 `User`（`mustChangePassword: true`、期限＝72時間後）。パスワードは応答・ログに出さない。**`role = admin` のときは応答に `enrollmentCode`（登録コード、24時間で失効）を1度だけ含め、再認証（#64）を必須にする**（v0.3、SEC-001・SEC-007）。`security.admin_event`（`admin_created`） | 400 `VALIDATION_FAILED`（ID 形式、表示名、`PASSWORD_*`）、409 `DUPLICATE_VALUE`（`loginId`・`displayName`）。自己登録の入口はない（この API は A のみ）。（`user.create`） | REQ-003、REQ-058、NFR-008 |
 | 11 | `GET /users/{id}` | | `User` | 404 | REQ-003 |
 | 12 | `PATCH /users/{id}` | `{ version, displayName?, role? }` | `User` | 403 `SELF_OPERATION_NOT_ALLOWED`（自分の権限は変えられない。表示名は自分でも可）、409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`・`USER_ANONYMIZED`。**権限を変えたら対象のセッションをすべて削除**。**昇格・降格のどちらでも、対象の `totp_*` と登録コードの列を消す**（v0.6、B-18。降格して再び昇格した利用者が古い第二要素のまま使えないように。昇格では必ず新しい登録コードを経由させる）。管理者にした利用者は次の要求から第二要素の登録が必要。**`role` を変える要求は再認証（#64）が必須。管理者に変えたときは応答に `enrollmentCode` を1度だけ含める**（v0.3、SEC-001・SEC-007）。（`user.update`、権限変更は前後を記録。管理者への昇格は `security.admin_event`） | REQ-003、REQ-005、REQ-059 |
-| 13 | `POST /users/{id}/deactivate` | `{ version }` | `User`（`isActive: false`） | 403 `SELF_OPERATION_NOT_ALLOWED`。対象のセッションをすべて削除。既存タスクの担当者欄・履歴には表示名が残り、新規の選択肢（18・25）には出ない。**対象が管理者のときは再認証（#64）が必須（403 `REAUTH_REQUIRED`）で、成功したら `security.admin_event`（`admin_deactivated`）を記録**（v0.7、C-26・SEC-056）。（`user.deactivate`） | REQ-004 |
+| 13 | `POST /users/{id}/deactivate` | `{ version }` | `User`（`isActive: false`） | 403 `SELF_OPERATION_NOT_ALLOWED`、409 `USER_ANONYMIZED`（v0.8 で記載。実装 B-25⑤）。対象のセッションをすべて削除。既存タスクの担当者欄・履歴には表示名が残り、新規の選択肢（18・25）には出ない。**対象が管理者のときは再認証（#64）が必須（403 `REAUTH_REQUIRED`）で、成功したら `security.admin_event`（`admin_deactivated`）を記録**（v0.7、C-26・SEC-056）。（`user.deactivate`） | REQ-004 |
 | 14 | `POST /users/{id}/activate` | `{ version }` | `User` | 409 `USER_ANONYMIZED`。**対象が管理者のときは再認証（#64）が必須（403 `REAUTH_REQUIRED`）で、成功したら `security.admin_event`（`admin_reactivated`）を記録**（v0.7、C-26・SEC-056。再有効化された管理者は、無効化の前のパスワードと第二要素のままログインできるため）。（`user.activate`） | REQ-004 |
 | 15 | `POST /users/{id}/password-reset` | `{ version, initialPassword }` | `User`（`mustChangePassword: true`、期限＝72時間後） | 400 `PASSWORD_*`、403 `SELF_OPERATION_NOT_ALLOWED`（自分は `/auth/password`）、409 `USER_ANONYMIZED`。対象のセッションをすべて削除し、`login_throttles` を消す（ロック解除）。**再認証（#64）が必須**。対象が管理者なら `security.admin_event`（`admin_password_reset`）（v0.3）。（`auth.password.reset`） | REQ-006、REQ-058 |
 | 16 | `POST /users/{id}/mfa-reset` | `{ version }` | `User`（`mfaEnrolled: false`） | **403 `SELF_OPERATION_NOT_ALLOWED`（自分自身は不可）**。`totp_*` を消し、対象のセッションをすべて削除。次回ログインで登録し直す。未登録でも成功（冪等）。**再認証（#64）が必須。応答に新しい `enrollmentCode`（24時間）を1度だけ含める**（登録コードの期限が切れたときの発行し直しもこの操作で行う。v0.3、SEC-001・SEC-007）。`security.admin_event`（`mfa_reset`）。（`auth.mfa.reset`、`auth.mfa.enroll_code.issue`） | REQ-060 |
@@ -516,17 +536,25 @@ type User = {
 | 19 | `GET /projects` | `includeArchived`（既定 false） | `{ items: (Project & { memberCount: number; taskCount: number; progressPercent: number|null })[], cursor }`（名前順。M・V はメンバーのものだけ。件数・進捗率は削除済みを除き、進捗率はダッシュボードと同じ計算。v0.2、整合性チェック D-09） | REQ-008：既定ではアーカイブを除く | REQ-007〜009 |
 | 20 | `POST /projects` | `{ name, categoryId, description?, startDate?, endDate? }` | 201 `Project` | 400（名前100字、`DATE_ORDER`、区分が削除済み `INVALID_REFERENCE`）、409 `DUPLICATE_VALUE`（アーカイブ済みを含め名前は一意）。作成した管理者は自動ではメンバーにならない（管理者は全プロジェクトを参照できる）。（`project.create`） | REQ-007 |
 | 21 | `GET /projects/{id}` | | `Project` | 404（メンバーでない） | REQ-007 |
-| 22 | `PATCH /projects/{id}` | `{ version, name?, categoryId?, description?, startDate?, endDate? }` | `Project` | 400、409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`・`PROJECT_ARCHIVED` | REQ-007 |
-| 23 | `POST /projects/{id}/archive` | `{ version }` | `Project`（`isArchived: true`） | 409 `VERSION_CONFLICT`。（`project.archive`） | REQ-008 |
-| 24 | `POST /projects/{id}/restore` | `{ version }` | `Project` | 409 `VERSION_CONFLICT`。（`project.restore`） | REQ-008 |
-| 25 | `GET /projects/{id}/members` | なし | `{ items: [{ user: { id, displayName, isActive }, role?: string, addedAt }] }`（有効なメンバーのみ。`role` は A だけに返す）。担当者・実担当者の選択肢には `isActive` が true の人だけを使う | 404 | REQ-009、REQ-010 |
-| 26 | `POST /projects/{id}/members` | `{ userId }` | 201（新しく追加）または 200（すでにメンバー）`{ user, addedAt }`（冪等） | 400 `INVALID_REFERENCE`・`USER_INACTIVE`（無効・匿名化済み）、409 `PROJECT_ARCHIVED`。再追加は除外済みの行を戻す。（`project.member.add`） | REQ-009 |
+| 22 | `PATCH /projects/{id}` | `{ version, name?, categoryId?, description?, startDate?, endDate? }` | `Project` | 400、409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`・`PROJECT_ARCHIVED`。（`project.update`。v0.9、SEC-074） | REQ-007、NFR-012 |
+| 23 | `POST /projects/{id}/archive` | `{ version }` | `Project`（`isArchived: true`） | 409 `VERSION_CONFLICT`、409 `PROJECT_ARCHIVED`（すでにアーカイブ中。v0.8、B-41）。（`project.archive`） | REQ-008 |
+| 24 | `POST /projects/{id}/restore` | `{ version }` | `Project` | 409 `VERSION_CONFLICT`。アーカイブ中でないプロジェクトには変更なしの 200（版を進めない。v0.8、B-41）。（`project.restore`） | REQ-008 |
+| 25 | `GET /projects/{id}/members` | なし | `{ items: [{ user: { id, displayName, isActive }, role?: string, addedAt }] }`（有効なメンバーのみ。`role` は A だけに返す）。担当者・実担当者の選択肢には `isActive` が true の人だけを使う。**v0.8（B-40①）：「有効なメンバー」＝除外されていない所属（`project_members.deleted_at IS NULL`）。利用者が無効・匿名化済みでも載り、`user.isActive` で示す**（画面は表示名の後ろに「（無効なユーザー）」。画面編 7.11）。並びは表示名順（`Intl.Collator('ja')`。B-14） | 404 | REQ-009、REQ-010 |
+| 26 | `POST /projects/{id}/members` | `{ userId }` | 201（新しく追加）または 200（すでにメンバー）`{ user, addedAt }`（冪等） | 400 `VALIDATION_FAILED`：`errors[]` の `userId` に `INVALID_REFERENCE`（存在しない）・`USER_INACTIVE`（無効・匿名化済み）・`INVALID_FORMAT`（UUID でない）。409 `PROJECT_ARCHIVED`。再追加は除外済みの行を戻す（`addedAt` は戻した日時、201）。すでにメンバーなら 200（変更・記録なし）。**v0.8（B-39。PMO の決定）：匿名化済みも 400 `USER_INACTIVE` で、409 `USER_ANONYMIZED` は使わない**（2.6）。（`project.member.add`） | REQ-009 |
 | 27 | `DELETE /projects/{id}/members/{userId}` | なし | 204（メンバーでなければ 404。冪等とせず、画面は 404 を成功として扱ってよい） | 409 `PROJECT_ARCHIVED`。**除外してもタスクの担当者の値は変えない**（既存の値は保つ）。（`project.member.remove`） | REQ-009 |
-| 28 | `GET /projects/{id}/processes` | なし | `{ items: Process[] }`（`sortOrder` 順。削除済みを除く） | 404 | REQ-013 |
+| 28 | `GET /projects/{id}/processes` | なし | `{ items: ProcessListItem[] }`（2.2。`Process & { taskCount: number }`）（`sortOrder` 順。削除済みを除く）。**v0.8（W2-4。PMO の決定）：`taskCount`＝その工程に所属する、削除されていないタスクの件数**（`PROCESS_HAS_TASKS` の件数と同じ数え方。アーカイブ中のプロジェクトでも数える）。画面 SCR-11 の「タスク N件」に使う。メンバーはそのプロジェクトのタスクを参照できるため、件数を全ロールに返してよい。集計は1回のクエリ（`GROUP BY process_id`）。**実装は後のラウンド**（backend-developer） | 404 | REQ-013 |
 | 29 | `POST /projects/{id}/processes` | `{ name }`（100字） | 201 `Process`（末尾に追加） | 409 `DUPLICATE_VALUE`・`PROJECT_ARCHIVED`。**親の工程を指定する項目はない**（工程の下に工程は作れない。REQ-013） | REQ-013 |
-| 30 | `PUT /projects/{id}/processes/order` | `{ items: [{ id, version }] }`（現在の全工程を新しい順に） | `{ items: Process[] }` | 400 `ORDER_MISMATCH`（全件・重複なしでない）、409 `VERSION_CONFLICT`。変わった行だけ版番号を上げる | REQ-013 |
+| 30 | `PUT /projects/{id}/processes/order` | `{ items: [{ id, version }] }`（現在の全工程を新しい順に） | `{ items: Process[] }`（`taskCount` は含めない。並べ替えで件数は変わらないため、画面は手元の件数を ID で引き継ぐ） | 400 `ORDER_MISMATCH`（全件・重複なしでない）、409 `VERSION_CONFLICT`。変わった行だけ版番号を上げる。規則は 2.1「並べ替え」 | REQ-013 |
 | 31 | `PATCH /processes/{id}` | `{ version, name }` | `Process` | 409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`・`PROJECT_ARCHIVED`。変更は変更履歴に記録（REQ-044。`entity_type = process`） | REQ-013、REQ-044 |
 | 32 | `DELETE /processes/{id}?version=&moveTasksToNone=` | クエリ：`version`（必須）、`moveTasksToNone`（既定 false） | 204 | 409 `PROCESS_HAS_TASKS`（`taskCount`。画面が「工程なしに移す／やめる」を選ばせ、移す場合は `moveTasksToNone=true` で再実行）。`true` なら所属タスクを工程なしにして削除（所属タスクごとの履歴、同一トランザクション。データ編 2.12(7)）、409 `VERSION_CONFLICT`・`PROJECT_ARCHIVED` | REQ-013、REQ-044 |
+
+**4.3 の補足（v0.8、実装メモ B-40・B-41・B-49）**
+
+- #19：`memberCount`・`taskCount`・`progressPercent` は集計クエリで求める（削除済みのタスクを除く。進捗率は所属タスクの単純平均を四捨五入、0件は `null`）。並びは名前順（`Intl.Collator('ja')`。B-14）。ページングはなく、画面は1回で全件を取って並べ替える（画面編 7.10）。`cursor` は一覧を読む前の `current_change_no()`。
+- #21：担当者・閲覧者は、メンバーであればアーカイブ中のプロジェクトも読める（読み取り専用）。メンバーから除外されると 404。
+- #22：**v0.9（SEC-074。PMO の決定）：プロジェクトの編集は監査ログ `project.update` に記録する**（v0.8 の「記録しない」を改めた）（`target_type = project`、`target_id` はプロジェクトの ID）。`detail` には **変更した項目ごとに前後の値** を入れる：`name`（文字列）、`categoryId`（区分の ID）、`startDate`・`endDate`（`yyyy-mm-dd`。未入力は `null`）。**説明（`description`）は本文を入れず、前後それぞれの長さ（文字数）と SHA-256（16進。未入力は `null`）だけ**を入れる。変更なしの `PATCH`（2.1）は記録しない（B-41 のまま）。監査ログは更新と同じトランザクションで書く（データ編 2.11）。
+- 数の上限（v0.9、SEC-076）：1プロジェクトの工程の数に上限はない（#29 は件数で拒否しない）。並べ替え（#30）の `items` は 1,000 件まで（2.1「並べ替え」）。
+- #32：`moveTasksToNone=true` で移すのは削除されていないタスクだけ。削除済みのタスクは工程の参照を残したまま触れない（工程は論理削除なので外部キーは保たれる）。移したタスクは `version + 1`・`updated_by`＝実行者・工程なしで、履歴はタスクごとに1行（工程の削除と同じ `batch_id`）。1文の CTE で行い、件数に比例する往復をロックの中でしない（データ編 2.12(7)）。
 
 ### 4.4 タスク（DES-057）
 
@@ -714,16 +742,61 @@ type Notice   = { id; body; displayFrom; displayUntil; maintenanceStart: string|
 | 45 | `POST /settings/statuses` | `{ name, isDone?: false }` | 201 `Status`（末尾） | 400（30字）、409 `DUPLICATE_VALUE`・`STATUS_COUNT_OUT_OF_RANGE`（すでに10個）。（`settings.status.create`） | REQ-017 |
 | 46 | `PATCH /settings/statuses/{id}` | `{ version, name?, isDone? }` | `Status` | 409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`・`STATUS_DONE_REQUIRED`（最後の完了扱いを外す）。既存タスクは名称変更後の状態として残る（ID で参照）。完了扱いの変更は期限切れの判定に即時に効く（タスクの行は変えない）。（`settings.status.update`） | REQ-017 |
 | 47 | `PUT /settings/statuses/order` | `{ items: [{ id, version }] }`（有効な全状態を新しい順に） | `{ items: Status[] }` | 400 `ORDER_MISMATCH`、409 `VERSION_CONFLICT`。変わった行だけ版番号を上げる。（`settings.status.reorder`） | REQ-017 |
-| 48 | `DELETE /settings/statuses/{id}?version=` | | 204 | 409 **`STATUS_IN_USE`**（削除されていないタスクが1件でもある。`taskCount`）・`STATUS_COUNT_OUT_OF_RANGE`（2個になる）・`STATUS_DONE_REQUIRED`・`VERSION_CONFLICT`。論理削除。（`settings.status.delete`） | REQ-017 |
-| 49 | `POST /settings/categories` | `{ name }`（50字） | 201 `Category` | 409 `DUPLICATE_VALUE`。（`settings.category.create`） | REQ-020 |
+| 48 | `DELETE /settings/statuses/{id}?version=` | | 204 | 409 **`STATUS_IN_USE`**（削除されていないタスクが1件でもある。`taskCount`）・`STATUS_COUNT_OUT_OF_RANGE`（2個になる）・`STATUS_DONE_REQUIRED`・`VERSION_CONFLICT`。**検査の順（v0.8、B-48）：版番号 → `STATUS_IN_USE` → `STATUS_COUNT_OUT_OF_RANGE` → `STATUS_DONE_REQUIRED`**。論理削除。（`settings.status.delete`） | REQ-017 |
+| 49 | `POST /settings/categories` | `{ name }`（50字） | 201 `Category` | 409 `DUPLICATE_VALUE`。区分の数に上限はない（v0.9、SEC-076。2.1「並べ替え」）。（`settings.category.create`） | REQ-020 |
 | 50 | `PATCH /settings/categories/{id}` | `{ version, name }` | `Category` | 409 `VERSION_CONFLICT`・`DUPLICATE_VALUE`。（`settings.category.update`） | REQ-020 |
 | 51 | `PUT /settings/categories/order` | `{ items: [{ id, version }] }` | `{ items: Category[] }` | 400 `ORDER_MISMATCH`、409。（`settings.category.reorder`） | REQ-020 |
 | 52 | `DELETE /settings/categories/{id}?version=` | | 204 | 409 **`CATEGORY_IN_USE`**（アーカイブ中のプロジェクトも使用中に数える）・`VERSION_CONFLICT`。（`settings.category.delete`） | REQ-020 |
+| 65 | `PUT /settings/statuses` | `{ baseCursor, items: [{ id, version, name, isDone } \| { name, isDone }] }`（**有効な状態の望む姿の全件を表示順に**。既存の行は `id`・`version`・`name`・`isDone`、新しい行は `id`・`version` なし） | `{ items: Status[], cursor }`（反映後の有効な全件、設定順。`taskCount` を含む） | 下の「一括保存（#65・#66）」。（`settings.status.create`・`.update`・`.delete`・`.reorder`） | REQ-017、NFR-014 |
+| 66 | `PUT /settings/categories` | `{ baseCursor, items: [{ id, version, name } \| { name }] }`（区分の全件を表示順に） | `{ items: Category[], cursor }`（`projectCount` を含む） | 同上。（`settings.category.create`・`.update`・`.delete`・`.reorder`） | REQ-020、NFR-014 |
 | 53 | `PATCH /settings/due-soon-days` | `{ version, value }` | `{ value, version }` | 400 `OUT_OF_RANGE`（0〜14の整数のみ。`-1`・`15` は拒否）、409。変更は変更番号により全利用者の画面へ即時に反映（DES-061）。（`settings.due_soon_days.update`） | REQ-043、NFR-014 |
-| 8 | `GET /notices/active` | なし | `{ items: [{ id, body, displayFrom, displayUntil, maintenanceStart, maintenanceEnd }] }`（現在が表示期間内のもの。複数可） | **認証なし**（ログイン画面を含む全画面の上部の帯）。操作に数えない。保守中も応答する | NFR-023 |
-| 54 | `GET /notices` | `limit`・`offset` | `{ items: Notice[], total, limit, offset }`（新しい順） | A のみ | NFR-023 |
-| 55 | `POST /notices` | `{ body, displayFrom, displayUntil, maintenanceStart?, maintenanceEnd? }` | 201 `{ notice: Notice, warnings: Warning[] }` | 400（期間の前後、停止予定は両方あるか両方ない）。**警告**（保存はする）：`MAINTENANCE_SHORT_NOTICE`（停止予定の開始が登録から3日未満）、`MAINTENANCE_OUTSIDE_WINDOW`（22:00〜翌6:00 の外）。`Warning = { code, message }`。（`notice.create`） | NFR-023 |
-| 56 | `PATCH /notices/{id}` | `{ version, body?, displayFrom?, displayUntil?, maintenanceStart?, maintenanceEnd? }` | `{ notice, warnings }` | 409 `VERSION_CONFLICT`。表示を終わらせるときは `displayUntil` を現在にする（削除の操作はない）。（`notice.update`） | NFR-023 |
+| 8 | `GET /notices/active` | なし | `{ items: [{ id, body, displayFrom, displayUntil, maintenanceStart, maintenanceEnd }] }`（現在が表示期間内のもの＝`displayFrom ≤ 現在 < displayUntil`。複数可。**並びは表示開始の新しい順（`displayFrom` の降順）**。v0.8、B-46①。登録者・版は返さない） | **認証なし**（ログイン画面を含む全画面の上部の帯）。セッション・CSRF を読まず、操作に数えない。制限状態のセッションがあっても、保守中も応答する。画面は60秒ごとに取り直す（画面編 5.2） | NFR-023 |
+| 54 | `GET /notices` | `limit`（1〜200、既定50）・`offset`（0以上） | `{ items: Notice[], total, limit, offset }`（**登録の新しい順**＝作成日時の降順。v0.8、B-46②。終了したもの・表示前のものを含む全件） | A のみ | NFR-023 |
+| 55 | `POST /notices` | `{ body, displayFrom, displayUntil, maintenanceStart?, maintenanceEnd? }` | 201 `{ notice: Notice, warnings: Warning[] }` | 400（期間の前後、停止予定は両方あるか両方ない）。**警告**（保存はする）：`MAINTENANCE_SHORT_NOTICE`（停止予定の開始が登録から3日未満）、`MAINTENANCE_OUTSIDE_WINDOW`（22:00〜翌6:00 の外）。`Warning = { code, message }`。（`notice.create`。v0.9、SEC-071：`detail` に本文を記録する） | NFR-023 |
+| 56 | `PATCH /notices/{id}` | `{ version, body?, displayFrom?, displayUntil?, maintenanceStart?, maintenanceEnd?, endNow?: true }` | `{ notice, warnings }` | 400（変更後の値で期間の前後を検査）、409 `VERSION_CONFLICT`。**表示を終わらせる・予約を取り消すときは `endNow: true`**（v0.9、SEC-071。下の「お知らせの削除と終了」。削除の操作はない）。**警告は停止予定（`maintenanceStart`・`maintenanceEnd`）を変えた要求のときだけ返す**（表示期間・本文だけの変更では返さない。v0.8、B-46④）。停止予定は両方に `null` を送ると消せる。（`notice.update`。v0.9、SEC-071：`detail` に本文を記録する） | NFR-023 |
+
+**お知らせの削除と終了（v0.8、B-47・W2-5。PMO の決定〔発注者の一任により、発注者に代わって決定。2026-11-15〕）**
+
+- お知らせの「削除」は **表示の終了** で行う。`DELETE /notices/{id}` は設けない。
+- **お知らせは API の操作で物理削除されることはない**。終了したお知らせも一覧（#54）に残り、表示期間を編集すれば再び表示できる。DB から消えるのは、保持期間の定期処理（`display_until` から1年。データ編 2.11 の DES-067）だけである（v0.9 で PMO が改めて確認）。
+- **v0.9（SEC-071・C-28 案 B。PMO の決定〔発注者の一任により、発注者に代わって決定。2026-11-15〕）：表示の終了と予約の取り消しは、サーバーの時刻で行う**（v0.8 までの「画面が現在の日時を `displayUntil` に送る」をやめる。端末の時計に頼らない。RV2-008(a)）：
+  - #56 の要求に **`endNow: true`** を付ける（`version` は必須のまま）。`endNow` は `true` だけを受け付ける。**`displayFrom`・`displayUntil` と同時には指定できない**（同時に送ると 400 `VALIDATION_FAILED`。`errors[]` の `field` は `endNow`、`code` は `INVALID_FORMAT`）。本文・停止予定との同時の指定は妨げない。
+  - サーバーは書き込みのトランザクションの中の現在の時刻（`now`）で、`displayUntil = now` にする。**`displayFrom` が未来のとき（予約。`displayFrom >= now`）は、`displayFrom = now − 1秒` にもする**（`display_from < display_until` の制約を満たし、一度も表示されないまま終了の状態になる。期間の値は取り消しの時刻になる）。表示中（`displayFrom < now`）の `displayFrom` は変えない。
+  - 判定の順序は 2.8 の「アーカイブの概念がない管理者の書き込み」のとおり（入力の検査 → 存在 → 版番号）。警告は停止予定を変えた要求のときだけ（従来どおり）。
+  - 画面：表示中の行の［表示を終了］と、予約の行の［予約を取り消す］が、どちらもこの要求を送る（画面編 7.16）。
+  - **すでに終了したお知らせ（`displayUntil <= now`）への `endNow: true` は、何も変えずに 200**（変更なしの更新。版を進めず、監査ログも書かない。2.1。版の照合は先に行う。v0.10、PMO の決定、`設計整合性チェック.md` 15.5 の 3）。
+  - 予約の判定 `displayFrom >= now`（同時刻を含む）→ `displayFrom = now − 1秒` は PMO が確認した（v0.10、15.5 の 4）。
+- **監査ログの本文（v0.9、SEC-071。PMO の決定）**：`notice.create`・`notice.update` の `detail` に **本文（登録・更新の後の `body`。1,000文字以下）** を入れる。公開する文で秘密ではないため、伏せない。本文を変えない更新（`endNow` だけなど）でも、その時点の本文を入れる（何を公開していたかを1件の記録で確かめられるように）。`endNow` の更新は `detail.endNow = true` と、変わった期間の項目名を入れる。
+- 入力の文字（v0.9、SEC-069）：本文はデータ編 2.12(1) の「受け付けない文字」の複数行の集合に当たれば `INVALID_FORMAT`。
+
+**一括保存（#65・#66。v0.9、RV2-002。PMO の決定〔発注者の一任により、発注者に代わって決定。2026-11-15〕）**
+
+SCR-15 の状態タブ・区分タブの［変更を保存］を、タブごとに **1回の要求** で原子的に反映する（画面編 7.15）。単体の #45〜#52 は API として残す（変更しない）。
+
+| 項目 | 決定 |
+|------|------|
+| 権限 | 管理者のみ（2.8 の「状態・区分・期限間近日数の設定」の行）。ガード → 実行者の読み直し（B-50）は他の管理者の書き込みと同じ |
+| 要求 | `{ baseCursor, items }`（v0.10：`baseCursor` は下の注記）。`items` に **望む姿の全件を表示順に** 並べる。**既存の行**は `{ id, version, name, isDone }`（区分は `isDone` なし）、**新しい行**は `id`・`version` を持たない `{ name, isDone }`（区分は `{ name }`）。`isDone` は省略不可（状態） |
+| 送らなかった行 | 有効な行のうち `items` にないものは **論理削除** する |
+| 原子性 | 追加・名前と完了扱いの変更・論理削除・並び順の振り直しを **1つの書き込みトランザクション**（直列化のロックの中）で行う。どれか1つでも検査に通らなければ **何も反映しない**（0件）。途中の状態が他の利用者に見えることはない |
+| 検査（入力。400） | `items` は配列で 0〜1,000 件（超えれば `TOO_LONG`。状態の個数の 2〜10 は下の業務規則の 409 で判定する）。各行の `name` は単体の API と同じ（状態30字・区分50字、受け付けない文字。データ編 2.12(1)）。`id` は UUID の形。同じ `id` が2回あれば `errors[]` の `field` は `items[i].id`、`code` は `DUPLICATE`。`id` が状態（区分）として存在しない（一度も作られていない）ものは `INVALID_REFERENCE`。未知の項目は `UNKNOWN_FIELD` |
+| 検査（名前の一意。409） | 反映後の有効な全件の中で名前が一意であること。違反は 409 `DUPLICATE_VALUE`（`errors[]` の `field` は `items[i].name`）。**判定は反映後の姿だけで行う**ため、名前の入れ替え（A↔B）・削除する行の名前を新しい行や他の行に付けることは許す（実装の注意：部分一意索引 `uq_statuses_name_active`・`uq_categories_name_active` は行ごとに即時に検査されるため、入れ替えは一時的な名前を経由するなど、トランザクションの途中で索引に当たらない順で書く） |
+| 検査（版。409） | `items` の既存の行の **すべて**（変えない行も含む）の `version` が現在と一致すること。1つでも違えば 409 `VERSION_CONFLICT`（2.1「並べ替え」と同じく、最初に違った行の最新の内容つき）。他の管理者が論理削除した行が `items` にあれば 409 `VERSION_CONFLICT`（`conflict.deleted = true`、`current = null`。B-42） |
+| 検査（業務規則。409） | 状態：反映後の有効な状態が **2〜10 個**（`STATUS_COUNT_OUT_OF_RANGE`）、**完了扱いが1つ以上**（`STATUS_DONE_REQUIRED`）。**使用中の行を削除しない**：削除される状態に削除されていないタスクがあれば `STATUS_IN_USE`、削除される区分を使うプロジェクト（アーカイブ中を含む）があれば `CATEGORY_IN_USE`。件数は problem の最上位の `taskCount`・`projectCount`（単体の API と同じ）に、対象の行の `id` を添える（最初に当たった行。複数あっても1件だけ示す） |
+| 検査の順 | 2.8 の「アーカイブの概念がない管理者の書き込み」と同じく **入力の検査（400）→ 版番号（409）→ 名前の一意（409）→ 業務規則（409）**。業務規則の中は #48 と同じく `IN_USE` → `COUNT_OUT_OF_RANGE` → `DONE_REQUIRED` |
+| 並び順 | `items` の順に `sort_order` を **1 からの連番** にする（データ編 2.2.8 の注記と同じ。番号・名前・完了扱いのどれかが変わる行だけ `version` を上げる。何も変わらない行は版を上げない）。削除した行の `sort_order` は触れない |
+| 変更なし | 反映後の姿が現在と同じなら、版の照合のうえで何も変えずに 200（2.1「変更なしの更新」）。監査ログも書かない |
+| 変更履歴・監査 | **単体の API と同じ** に書く：追加した行ごとに `settings.status.create`（区分は `settings.category.create`）、名前・完了扱いを変えた行ごとに `.update`（前後の値）、論理削除した行ごとに `.delete`。並びは、残った既存の行の相対的な順が変わったか、新しい行が末尾以外に入ったときだけ `.reorder`（`detail.order` に反映後の ID の並び）。状態・区分は変更履歴（`change_histories`）の対象外（データ編 2.10）。すべて同じトランザクション |
+| 応答（200） | `{ items, cursor }`：反映後の有効な全件（設定順。管理者向けの件数 `taskCount`・`projectCount` を含む、#44 と同じ形）と、反映後の `current_change_no()`。変更番号はトリガーが付けるので、他の利用者には `GET /sync` の `global`（`statuses`・`categories`）で伝わる（NFR-014） |
+| 単体の API との関係 | #45〜#52 の規則（名前の長さ・一意・個数・完了扱い・使用中）を、反映後の姿に対して1回で当てはめたものである。画面（SCR-15）は #65・#66 だけを使う |
+
+- **`baseCursor`（v0.10。PMO の決定〔発注者の一任により、発注者に代わって決定。2026-11-15〕、`設計整合性チェック.md` 15.5 の 1、案 A）**：要求の最上位に **`baseCursor`（整数、必須）**＝画面が一覧を読んだときの #44 の応答の `cursor`（一括保存の成功の後は、その応答の `cursor`）を付ける。サーバーは、**`items` にない有効な行のうち、`baseCursor` より後に作られた・変更された行**（行の `change_no > baseCursor`）が1つでもあれば **409 `VERSION_CONFLICT`**（`conflict` はその行の最新の内容。最初に当たった1行）を返し、何も反映しない。画面が知らない他の管理者の追加・変更を、送らなかったことを理由に論理削除しない。判定は「検査（版）」と同じ段階で行う。`baseCursor` の欠落・形式の誤りは 400 `VALIDATION_FAILED`（`field = baseCursor`）。
+
+**お知らせの入力と警告の細目（v0.8、B-46③④）**
+
+- 日時は秒まで受け付ける（オフセット付き・`Z` 可。範囲は実績日時と同じ日本時間の 2000〜2099）。分未満を拒否するのは実績日時だけ（2.1）。
+- 表示期間・停止予定はどちらも **開始 < 終了**（同時刻も不可。DB の CHECK と同じ）。違反は `DATETIME_ORDER`（`field` は `displayUntil`／`maintenanceEnd`）。停止予定が片方だけなら、残る側の項目に `REQUIRED`。`PATCH` は保存済みの値と合わせた変更後の値で検査する。
+- 警告（保存はする）の判定：`MAINTENANCE_SHORT_NOTICE`＝停止予定の開始が、登録（更新）の時点から3日未満（ちょうど3日は警告なし）。`MAINTENANCE_OUTSIDE_WINDOW`＝停止予定の開始と終了が **1つの保守時間帯（日本時間のその日の22:00〜翌6:00）に収まらない**（2晩にまたがる場合も警告）。画面は登録の前に入力から同じ判定をして確認ダイアログを出す（画面編 7.16）ため、判定の関数は共有パッケージに置き、画面とサーバーで同じものを使うことを推奨する（今はサーバーの `routes/notice-warnings.ts`。W2-10）。
 
 ### 4.8 変更確認（差分取得のポーリング）DES-061
 
@@ -957,7 +1030,7 @@ Excel などの表計算ソフトは、CSV を開いたとき、セルの先頭�
 2. **解析**：RFC 4180 相当（`csv-parse`）。コンマ区切り、ダブルクォートの囲みと `""` のエスケープ、セルの中の改行。改行は CRLF・LF・CR を受け付ける。**セルの中の改行は LF に統一**（CRLF の中身も LF）。行番号は **先頭からのレコード番号**（セルの中の改行は数えない＝Excel の行番号）。
 3. **見出し行**：「案件名」と「タスク」の両方を含む最初のレコード。それより上は読み飛ばす。見出しは前後の空白を除き NFKC 正規化して照合（`No.`/`No`、`予定工数(h)`/`予定工数`、`実工数(h)`/`実工数`、`予実差異工数(h)`/`予実差異工数` は別名）。列の順序は問わない。知らない見出しは `unknownColumns` に入れて読み飛ばす。必須の見出し（案件区分・案件名・タスク）がなければ `CSV_REQUIRED_COLUMN_MISSING`、同じ列が重複すれば `CSV_DUPLICATE_COLUMN`。
 4. **データ行**：見出しより下。全列が空の行は読み飛ばす（行数に数えない）。`No.` が `0` で案件名が `（記入例）` または `(記入例)` で始まる行は **記入例の行**として除外し、`excludedExampleRows` に数える。データ行は **5,000行以下**（空行・記入例を含む）。
-5. **値の整形**：文字列の列は前後の空白（全角空白を含む）を除去 → **`U` の逆変換（5.2.4）** → 制御文字（LF 以外）の検査。**1行の列（案件区分・案件名・タスク・進捗ステータス・担当者・工程）はセルの中の改行（LF）も拒否**し、改行を許すのはメモだけ（v0.5、RV0-007・データ編 J-10。どちらも `TEXT_INVALID_CHAR`。値を変えて取り込まない）。数値・日付の列は NFKC 正規化（全角数字を半角に）して前後の空白を除去。
+5. **値の整形**：文字列の列は前後の空白（全角空白を含む）を除去 → **`U` の逆変換（5.2.4）** → 制御文字（LF 以外）の検査（**v0.9、SEC-069：画面・API の入力と同じ「受け付けない文字」の集合〔データ編 2.12(1)〕を使う**。1行の列は1行の項目の集合、メモの列は複数行の項目の集合〔v0.10〕）。**1行の列（案件区分・案件名・タスク・進捗ステータス・担当者・工程）はセルの中の改行（LF）も拒否**し、改行を許すのはメモだけ（v0.5、RV0-007・データ編 J-10。どちらも `TEXT_INVALID_CHAR`。値を変えて取り込まない）。数値・日付の列は NFKC 正規化（全角数字を半角に）して前後の空白を除去。
 
 **列ごとの変換**
 
@@ -1019,7 +1092,7 @@ Excel などの表計算ソフトは、CSV を開いたとき、セルの先頭�
 | `CSV_FILE_TYPE_UNSUPPORTED`（行なし） | Excel ファイル（.xlsx）は取り込めません。CSV で保存してから指定してください |
 | `CSV_TOO_MANY_ROWS`（行なし） | データ行が5,000行を超えています |
 | `CSV_MALFORMED`（行なし／行あり） | CSV の形式が不正です（引用符が閉じていないなど） |
-| `TEXT_INVALID_CHAR`（v0.5） | に使えない文字（セルの中の改行・制御文字）が含まれています。改行を除いて1行にしてください（改行を使えるのはメモだけです） |
+| `TEXT_INVALID_CHAR`（v0.5。v0.9 で文字の集合を SEC-069 に合わせた） | に使えない文字（セルの中の改行・制御文字・見えない文字〔文字の向きを変える記号・幅のない文字など〕）が含まれています。改行を除いて1行にし、見えない文字を消してください（改行を使えるのはメモだけです） |
 
 ### 5.5 往復互換と移行の一致の確認方法
 
@@ -1057,10 +1130,10 @@ Excel などの表計算ソフトは、CSV を開いたとき、セルの先頭�
 | REQ-014 | DES-051、DES-052、DES-057 | DES-050 | zod 検査。`VALIDATION_FAILED`＋項目の `errors` |
 | REQ-015 | DES-057、DES-058 | DES-050 | `hoursVariance`（保存せず計算） |
 | REQ-016 | DES-059 | DES-039、DES-048 | `GET /settings`。初期の5段階 |
-| REQ-017 | DES-059 | DES-039、DES-050 | 状態 API。`STATUS_IN_USE`・件数の範囲 |
+| REQ-017 | DES-059 | DES-039、DES-050 | 状態 API。`STATUS_IN_USE`・件数の範囲。一括保存 #65（v0.9） |
 | REQ-018 | DES-057 | DES-050 | 任意の状態へ直接変更 |
 | REQ-019 | DES-057 | DES-050 | 完了扱いへの変更で進捗率100 |
-| REQ-020 | DES-059 | DES-038、DES-048 | 区分 API。`CATEGORY_IN_USE` |
+| REQ-020 | DES-059 | DES-038、DES-048 | 区分 API。`CATEGORY_IN_USE`。一括保存 #66（v0.9） |
 | REQ-021 | DES-058 | DES-046 | `GET /tasks`（全列） |
 | REQ-022 | DES-058 | DES-046 | 絞り込みパラメータ |
 | REQ-023 | DES-058 | DES-046 | `sort`。空は末尾 |
@@ -1183,3 +1256,9 @@ Excel などの表計算ソフトは、CSV を開いたとき、セルの先頭�
 5. NFR-022 の試験（1,000回の同時更新）は、全更新が「反映」か「409」のどちらかであること、および `GET /sync` が変更の取りこぼしをしないこと（書き込みと並行してポーリングし、最終的な状態と一致）を確認する。
 6. CSV：`E`・`U` の関数・列の定義表（文字列／型付き）・文字コードの判定・日付シリアル値の変換は `src/shared` か `src/api/modules/csv` に置き、単体試験と性質試験（`fast-check`）を必須にする（5.2.4(8)、5.5）。**CSV・表計算の形式の出力を新しく作るときは、必ずこの共通の出力関数を通す**（制作で対応：SEC-022）。
 7. 制作で対応する指摘（v0.3）：SEC-019（ログで伏せる項目を共有パッケージの定数で列挙：`password`・`initialPassword`・`newPassword`・`currentPassword`・`secret`・`otpauthUri`・`code`・`enrollmentCode`・`csrfToken`・Cookie。要求本文は記録しない。全 API の要求例を通す単体試験）、SEC-017（QR は画面内で生成し、CSP の `connect-src 'self'`・`img-src 'self' data:`）、SEC-003〜006・014・015・021 は該当の節の注記のとおり。
+8. **v0.9（インクリメント2のレビューへの PMO の決定。backend-developer）**：
+   - #65・#66（4.7「一括保存」）。権限表に2行を足し、全セルの試験を広げる。試験：名前の入れ替え（A↔B）が1回で通ること、`baseCursor` の後に他の管理者が追加・変更した行を送らなかったら 409 で何も変わらないこと（v0.10）、途中の検査で失敗したら何も変わらないこと（全件の版・名前・並び・監査の行数が要求の前と同じ）、使用中・個数・完了扱い・版の不一致・削除済みの行、変更なしの 200、監査の行が単体の API と同じ種類で書かれること。**番号は #65（状態）・#66（区分）で確定**（v0.10、PMO）。
+   - #56 の `endNow`（4.7）。試験：予約の行（開始がちょうど現在を含む）・表示中の行・終了済みの行（変更なしの 200）・日付の項目との同時の指定（400）・版の不一致。
+   - 監査：`notice.create`・`notice.update` の `detail.body`、#22 の `project.update`（4.3 補足。説明は長さと SHA-256 だけ）。
+   - 受け付けない文字（データ編 2.12(1)）を共有のスキーマで定義し、API・画面・CSV の `TEXT_INVALID_CHAR` で同じ定数を使う。
+   - #1〜#7・#9〜#18・#64 の権限表への移行はインクリメント3（2.8）。

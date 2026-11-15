@@ -26,6 +26,27 @@ export const AUDIT_ACTIONS = [
   'user.deactivate',
   'user.activate',
   'user.anonymize',
+  // プロジェクトと閲覧範囲の変更（任意の追加。データ編 2.11）
+  'project.create',
+  'project.update',
+  'project.archive',
+  'project.restore',
+  'project.member.add',
+  'project.member.remove',
+  // 設定の変更（NFR-012）
+  'settings.status.create',
+  'settings.status.update',
+  'settings.status.reorder',
+  'settings.status.delete',
+  'settings.status.replace',
+  'settings.category.create',
+  'settings.category.update',
+  'settings.category.reorder',
+  'settings.category.delete',
+  'settings.category.replace',
+  'settings.due_soon_days.update',
+  'notice.create',
+  'notice.update',
   // 運用担当者が DB の関数（ops_reset_mfa）で行う第二要素の初期化。アプリは書かない（警報の条件から漏らさないための一覧）。
   'ops.reset_mfa',
 ] as const;
@@ -47,13 +68,17 @@ export interface AuditContext {
   ip: string | undefined;
 }
 
+/** audit_logs.target_type（varchar(30)）に入れる対象の種類。 */
+export type AuditTargetType =
+  'user' | 'session' | 'project' | 'status' | 'category' | 'setting' | 'notice';
+
 export interface AuditEntry {
   action: AuditAction;
   result: 'success' | 'failure';
   actorUserId?: string | null;
   /** ログイン失敗で、存在しない ID の HMAC（16進 64 文字）。 */
   attemptedLoginKey?: string | null;
-  targetType?: 'user' | 'session' | null;
+  targetType?: AuditTargetType | null;
   targetId?: string | null;
   reasonCode?: string | null;
   detail?: Record<string, unknown> | null;

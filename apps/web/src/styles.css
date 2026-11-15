@@ -337,3 +337,89 @@ body {
   margin-top: var(--sp-1, 4px);
   font-size: var(--fs-sm, 0.875rem);
 }
+
+/* お知らせの帯（設計 5.2）：情報の色。閉じるボタンなし */
+.notice-banner {
+  padding: var(--sp-2) var(--page-gutter);
+  background: var(--c-info-soft);
+  color: var(--c-ink);
+  border-bottom: 1px solid var(--c-info);
+  font-size: var(--fs-sm);
+}
+.notice-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.notice-line {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.notice-line strong {
+  margin-right: var(--sp-2);
+  color: var(--c-ink);
+}
+.notice-line-collapsed {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.notice-preview {
+  margin-top: var(--sp-2);
+}
+
+/* 状態の色の見本（SCR-15。名前の文字も出し、色だけに頼らない） */
+.color-swatch {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid var(--c-line-strong);
+  vertical-align: middle;
+}
+
+/* 並べ替えのつまみ（ドラッグ） */
+.drag-handle {
+  cursor: grab;
+  user-select: none;
+  padding: 0 var(--sp-2);
+  color: var(--c-ink-dim);
+}
+.drag-over {
+  outline: 2px dashed var(--c-accent);
+}
+.archived-row {
+  color: var(--c-ink-dim);
+}
+.reorder-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.reorder-row > .grow {
+  flex: 1;
+  min-width: 0;
+}
+.project-table {
+  min-width: 820px;
+}
+.num {
+  text-align: right;
+}
+.project-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project-cards li {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}

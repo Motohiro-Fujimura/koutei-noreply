@@ -67,7 +67,7 @@ describe('アプリの枠組み（PC）', () => {
 
     await router.navigate('/projects');
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'プロジェクト一覧' }),
+      await screen.findByRole('heading', { level: 1, name: messages.projects.list.title }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: messages.context.mine })).not.toBeInTheDocument();
   });

@@ -26,6 +26,7 @@ import { parseInput } from '../http/parse-input.js';
 import type { Prisma } from '../db/client.js';
 import { findSqlState } from '../db/sql-state.js';
 import { uniqueViolationFields } from '../db/unique-violation.js';
+import { assertActorStillAdmin } from '../auth/actor.js';
 import { auditContextOf, writeAdminEvent, writeAudit, type AuditContext } from '../auth/audit.js';
 import { asBytes } from '../auth/crypto.js';
 import { generateEnrollmentCode, hashEnrollmentCode } from '../auth/enroll-code.js';
@@ -121,26 +122,6 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   /** 直近5分以内の再認証がなければ 403 REAUTH_REQUIRED（SEC-007）。 */
   function requireReauth(auth: AuthContext): void {
     if (!isReauthFresh(auth.session, s.now())) throw new AppError('REAUTH_REQUIRED');
-  }
-
-  /**
-   * 書き込みのトランザクションの最初に、実行者が今も有効な管理者であることを確かめ直す（RV1-007）。
-   * 「自分自身への操作の禁止」だけでは、管理者 A・B が同時に互いを降格・無効化したとき両方が通り、管理者が0人になる。
-   * 書き込みの直列化のロックの中で読み直すので、先に確定した側の結果が見える（後の要求は 403 になる）。
-   */
-  async function assertActorStillAdmin(db: Db, auth: AuthContext): Promise<void> {
-    const actor = await db.user.findUnique({
-      where: { id: auth.user.id },
-      select: { role: true, isActive: true, anonymizedAt: true },
-    });
-    if (
-      actor === null ||
-      actor.role !== 'admin' ||
-      !actor.isActive ||
-      actor.anonymizedAt !== null
-    ) {
-      throw new AppError('FORBIDDEN');
-    }
   }
 
   /** 一意制約の違反（競合）を、項目ごとの 409 DUPLICATE_VALUE にする（RV1-006）。違反でなければそのまま返す。 */

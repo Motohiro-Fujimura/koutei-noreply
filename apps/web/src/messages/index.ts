@@ -1,4 +1,8 @@
 import { authMessages } from './auth';
+import { commonMessages } from './common';
+import { noticeMessages } from './notices';
+import { projectMessages } from './projects';
+import { settingsMessages } from './settings';
 import { userMessages } from './users';
 
 /** 画面の文言（詳細設計 画面 6.3・7.17 を元にする）。文言はここに集める。 */
@@ -6,6 +10,10 @@ export const messages = {
   appName: '工程管理',
   auth: authMessages,
   users: userMessages,
+  common: commonMessages,
+  projects: projectMessages,
+  settings: settingsMessages,
+  notices: noticeMessages,
   skipToMain: '本文へ移動',
   loading: '読み込み中です',
   nav: {

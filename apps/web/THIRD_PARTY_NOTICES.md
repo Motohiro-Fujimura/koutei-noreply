@@ -29,7 +29,7 @@ subject to the following conditions:
   Software.
 ```
 
-Note: whether to keep this code or replace it with a library whose license is clear is the client's decision (code review RV1-002). Until that decision, this notice and the header in `qr.ts` must ship with the product (include this file in the release's third-party license list).
+Decision: on 2026-11-15 the client decided to keep this code and ship it with this notice (code review RV1-002, option 1). This notice and the header in `qr.ts` must ship with the product (include this file in the release's third-party license list).
 
 ## Test-only dependency (not shipped)
 

@@ -11,6 +11,8 @@ export class ApiError extends Error {
   readonly errors: FieldError[];
   readonly conflict: ConflictInfo | undefined;
   readonly retryAfterSeconds: number | undefined;
+  /** PROCESS_HAS_TASKS・STATUS_IN_USE の件数（API 2.6） */
+  readonly taskCount: number | undefined;
 
   constructor(init: {
     status: number;
@@ -21,6 +23,7 @@ export class ApiError extends Error {
     errors?: FieldError[] | undefined;
     conflict?: ConflictInfo | undefined;
     retryAfterSeconds?: number | undefined;
+    taskCount?: number | undefined;
   }) {
     super(init.title);
     this.name = 'ApiError';
@@ -32,6 +35,7 @@ export class ApiError extends Error {
     this.errors = init.errors ?? [];
     this.conflict = init.conflict;
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.taskCount = init.taskCount;
   }
 
   /** ネットワーク断・タイムアウトなど、応答が得られなかった場合。 */
@@ -125,6 +129,7 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
           errors: Array.isArray(body.errors) ? body.errors : undefined,
           conflict: body.conflict,
           retryAfterSeconds,
+          taskCount: typeof body.taskCount === 'number' ? body.taskCount : undefined,
         });
       }
     } catch {

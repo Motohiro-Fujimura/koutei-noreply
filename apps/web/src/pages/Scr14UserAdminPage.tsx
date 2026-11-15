@@ -12,7 +12,7 @@ import {
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { apiFetch } from '../api/client';
+import { apiFetch, apiPath } from '../api/client';
 import { isApiError } from '../api/problem';
 import { useSession } from '../api/session';
 import { FormAlert } from '../components/FormAlert';
@@ -176,7 +176,7 @@ export function UserAdminPage() {
     // 対象が管理者のときは、サーバーが再認証を求める（SEC-056）
     reauth
       .run(() =>
-        apiFetch<User>(`/users/${user.id}/activate`, {
+        apiFetch<User>(apiPath`/users/${user.id}/activate`, {
           method: 'POST',
           body: { version: user.version },
         }),

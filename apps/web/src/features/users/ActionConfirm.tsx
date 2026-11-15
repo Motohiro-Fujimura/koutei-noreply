@@ -4,6 +4,7 @@ import { apiFetch } from '../../api/client';
 import { isApiError } from '../../api/problem';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FormAlert } from '../../components/FormAlert';
+import { useDiscardClose } from '../../hooks/useDiscardGuard';
 import { describeApiError, type ErrorText } from '../../lib/apiMessage';
 import { messages } from '../../messages';
 import type { User, UserWithEnrollmentCode } from '../../shared';
@@ -38,6 +39,8 @@ export function ActionConfirm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorText | null>(null);
   const [typed, setTyped] = useState('');
+  // 匿名化の確認入力がある間は、やめる・Esc で破棄の確認を出す（設計 6.2）
+  const { requestClose, discardDialog } = useDiscardClose(typed !== '', onClose);
 
   const name = user.displayName;
   const c = m.confirm;
@@ -87,48 +90,51 @@ export function ActionConfirm({
   };
 
   return (
-    <ConfirmDialog
-      opened
-      title={title}
-      runLabel={runLabel}
-      busyLabel={busyLabel}
-      busy={busy}
-      danger
-      runDisabled={kind === 'anonymize' && typed !== user.loginId}
-      onRun={() => void run()}
-      onCancel={onClose}
-      error={<FormAlert tone="error" error={error} />}
-    >
-      {kind === 'deactivate' ? (
-        <>
-          <Text>{c.deactivateBody}</Text>
-          {lastAdminWarning ? (
-            <Text mt="sm" fw={700}>
-              {c.deactivateLastAdmin}
+    <>
+      <ConfirmDialog
+        opened
+        title={title}
+        runLabel={runLabel}
+        busyLabel={busyLabel}
+        busy={busy}
+        danger
+        runDisabled={kind === 'anonymize' && typed !== user.loginId}
+        onRun={() => void run()}
+        onCancel={requestClose}
+        error={<FormAlert tone="error" error={error} />}
+      >
+        {kind === 'deactivate' ? (
+          <>
+            <Text>{c.deactivateBody}</Text>
+            {lastAdminWarning ? (
+              <Text mt="sm" fw={700}>
+                {c.deactivateLastAdmin}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+        {kind === 'resetMfa' ? <Text>{c.resetMfaBody}</Text> : null}
+        {kind === 'anonymize' ? (
+          <>
+            <Text>
+              {c.anonymizeBody(name)} <strong>{c.anonymizeIrreversible}</strong>
             </Text>
-          ) : null}
-        </>
-      ) : null}
-      {kind === 'resetMfa' ? <Text>{c.resetMfaBody}</Text> : null}
-      {kind === 'anonymize' ? (
-        <>
-          <Text>
-            {c.anonymizeBody(name)} <strong>{c.anonymizeIrreversible}</strong>
-          </Text>
-          <Text mt="sm">{c.anonymizeType(user.loginId)}</Text>
-          <TextInput
-            label={c.anonymizeInput}
-            value={typed}
-            onChange={(e) => setTyped(e.currentTarget.value)}
-            autoComplete="off"
-            spellCheck={false}
-            mt="xs"
-          />
-          <Text size="sm" mt="sm">
-            {c.anonymizeMemo}
-          </Text>
-        </>
-      ) : null}
-    </ConfirmDialog>
+            <Text mt="sm">{c.anonymizeType(user.loginId)}</Text>
+            <TextInput
+              label={c.anonymizeInput}
+              value={typed}
+              onChange={(e) => setTyped(e.currentTarget.value)}
+              autoComplete="off"
+              spellCheck={false}
+              mt="xs"
+            />
+            <Text size="sm" mt="sm">
+              {c.anonymizeMemo}
+            </Text>
+          </>
+        ) : null}
+      </ConfirmDialog>
+      {discardDialog}
+    </>
   );
 }

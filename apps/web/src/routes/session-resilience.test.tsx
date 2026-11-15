@@ -86,7 +86,10 @@ describe('RV0-013：焦点が戻っただけではセッションを取り直さ
     const fetchMock = stubSessionThen(() => jsonResponse(makeSession('member')));
     const { client } = renderApp('/tasks');
     await screen.findByRole('heading', { level: 1, name: 'タスク一覧' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // お知らせの帯（GET /notices/active）など、セッション以外の要求は数えない
+    const sessionCalls = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auth/session')).length;
+    expect(sessionCalls()).toBe(1);
 
     // 鮮度を使い切った状態にして、タブの復帰を模擬する
     client.getQueryCache().find({ queryKey: SESSION_QUERY_KEY })?.setState({ dataUpdatedAt: 0 });
@@ -96,6 +99,6 @@ describe('RV0-013：焦点が戻っただけではセッションを取り直さ
       await Promise.resolve();
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sessionCalls()).toBe(1);
   });
 });

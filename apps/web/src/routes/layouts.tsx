@@ -6,6 +6,7 @@ import { isApiError } from '../api/problem';
 import { useSession, type LoginNotice } from '../api/session';
 import { AppShell } from '../components/AppShell';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { NoticeBanner } from '../components/NoticeBanner';
 import { ErrorDisplay, errorKindFromError } from '../components/ErrorDisplay';
 import { SessionExpiryWarning, idleDeadline } from '../features/auth/SessionExpiryWarning';
 import { useIsPhone } from '../hooks/useIsPhone';
@@ -71,12 +72,16 @@ export function SessionLayout({ allow }: { allow: readonly SessionState[] }) {
   // まだ一度も読めていない場合だけ、SCR-E に切り替える。
   // 読み込み済みなら、取り直しの失敗（通信断・5xx）で画面を消さない（REQ-055：入力中の値を残す）
   if (!session) {
+    // 保守中のお知らせ（停止予定）を読めるよう、帯はエラーの画面にも出す（設計 5.2）
     return (
-      <ErrorDisplay
-        kind={errorKindFromError(error)}
-        requestId={isApiError(error) ? error.requestId : undefined}
-        onReconnect={() => void refetch()}
-      />
+      <>
+        <NoticeBanner />
+        <ErrorDisplay
+          kind={errorKindFromError(error)}
+          requestId={isApiError(error) ? error.requestId : undefined}
+          onReconnect={() => void refetch()}
+        />
+      </>
     );
   }
 
@@ -111,6 +116,7 @@ export function PublicLayout() {
   const location = useLocation();
   return (
     <>
+      <NoticeBanner />
       <header className="app-header">
         <span className="app-brand">{messages.appName}</span>
       </header>

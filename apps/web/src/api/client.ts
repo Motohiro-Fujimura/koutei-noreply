@@ -25,6 +25,21 @@ export function onUnauthenticated(handler: (() => void) | null): void {
   unauthenticatedHandler = handler;
 }
 
+/**
+ * パスの組み立て用のタグ付きテンプレート（SEC-073）。埋め込む値は encodeURIComponent を通すので、
+ * URL 由来の値にスラッシュ・疑問符・「..」があっても、別の API の宛先にならない。
+ * 使い方：apiFetch(apiPath`/projects/${id}/members`)
+ */
+export function apiPath(
+  strings: TemplateStringsArray,
+  ...values: readonly (string | number)[]
+): string {
+  return strings.reduce(
+    (acc, part, i) => acc + part + (i < values.length ? encodeURIComponent(String(values[i])) : ''),
+    '',
+  );
+}
+
 function buildUrl(path: string, query?: Record<string, QueryValue>): string {
   if (!path.startsWith('/')) {
     throw new Error('API のパスは "/" で始めてください');
@@ -93,6 +108,9 @@ async function readBody<T>(res: Response): Promise<T> {
 export async function fetchSession(signal?: AbortSignal): Promise<Session> {
   const session = await apiFetch<Session>('/auth/session', { signal });
   setCsrfToken(session.csrfToken);
+  // セッションが取れた＝サーバーはセッションを削除していない（他人の失敗でロックされた場合など）。
+  // 覚えていた強制の案内を捨てる。残すと、後の無関係な 401 に「ロック」の案内が出る（RV1-018）
+  setForcedLoginNotice(null);
   return session;
 }
 

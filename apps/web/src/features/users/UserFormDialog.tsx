@@ -7,6 +7,7 @@ import { FormAlert } from '../../components/FormAlert';
 import { FormErrorSummary } from '../../components/FormErrorSummary';
 import { PasswordConditions } from '../../components/PasswordConditions';
 import { SecretInput } from '../../components/SecretInput';
+import { useDiscardClose } from '../../hooks/useDiscardGuard';
 import { describeApiError, type ErrorText } from '../../lib/apiMessage';
 import { useValidatedForm, type FieldErrors } from '../../lib/form';
 import {
@@ -104,6 +105,8 @@ export function UserFormDialog({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<ErrorText | null>(null);
   const [confirmAdmin, setConfirmAdmin] = useState(false);
+  // 入力が変わっていれば、キャンセル・Esc で破棄の確認を出す（設計 6.2）
+  const { requestClose, discardDialog } = useDiscardClose(form.dirty, onClose);
 
   const title = mode === 'create' ? m.createTitle : mode === 'edit' ? m.editTitle : m.resetTitle;
   const submitLabel =
@@ -247,7 +250,7 @@ export function UserFormDialog({
     <>
       <Modal
         opened
-        onClose={busy ? () => undefined : onClose}
+        onClose={busy ? () => undefined : requestClose}
         title={title}
         closeOnClickOutside={false}
         withCloseButton={false}
@@ -326,7 +329,7 @@ export function UserFormDialog({
             </>
           ) : null}
           <Group justify="flex-end" mt="lg" gap="sm">
-            <Button type="button" variant="default" onClick={onClose} disabled={busy}>
+            <Button type="button" variant="default" onClick={requestClose} disabled={busy}>
               {m.cancel}
             </Button>
             <Button type="submit" loading={busy} loaderProps={{ size: 'xs' }}>
@@ -348,6 +351,7 @@ export function UserFormDialog({
       >
         <Text>{messages.users.confirm.adminBody}</Text>
       </ConfirmDialog>
+      {discardDialog}
     </>
   );
 }

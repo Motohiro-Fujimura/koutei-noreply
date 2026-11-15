@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Throttle from '../auth/throttle.js';
 import { createSensitiveGate } from '../auth/rate-limit.js';
+import { AppError } from '../http/app-error.js';
 import {
   call,
   createTestApp,
@@ -23,6 +24,12 @@ import {
 // 確保（reserveAttempt）の直後に、試験が割り込めるようにする（ロックが確保と成功の間に入る状況を決定的に作る）。
 const hooks = vi.hoisted(() => ({
   afterReserve: null as null | ((key: string) => Promise<void>),
+  /** true の間、recordFailure が例外を投げる（SEC-065：照合の後の想定外の失敗）。 */
+  failRecordFailure: false,
+  /** true の間、成功のトランザクションの最初（lockedForSuccess）が例外を投げる（SEC-068：正しい資格の後の失敗・ロールバック）。 */
+  failLockedForSuccess: false,
+  /** true の間、試行の返却（refundAttempt）が例外を投げる（RV2-004）。 */
+  failRefund: false,
 }));
 vi.mock('../auth/throttle.js', async (importOriginal) => {
   const orig = await importOriginal<typeof Throttle>();
@@ -32,6 +39,19 @@ vi.mock('../auth/throttle.js', async (importOriginal) => {
       const status = await orig.reserveAttempt(db, key);
       if (!status.locked && hooks.afterReserve !== null) await hooks.afterReserve(key);
       return status;
+    },
+    recordFailure: async (db: Parameters<typeof orig.recordFailure>[0], key: string) => {
+      if (hooks.failRecordFailure) throw new Error('simulated failure after verification');
+      return orig.recordFailure(db, key);
+    },
+    lockedForSuccess: async (db: Parameters<typeof orig.lockedForSuccess>[0], key: string) => {
+      if (hooks.failLockedForSuccess)
+        throw new Error('simulated failure in the success transaction');
+      return orig.lockedForSuccess(db, key);
+    },
+    refundAttempt: async (db: Parameters<typeof orig.refundAttempt>[0], key: string) => {
+      if (hooks.failRefund) throw new Error('simulated refund failure');
+      return orig.refundAttempt(db, key);
     },
   };
 });
@@ -48,6 +68,9 @@ afterAll(async () => {
 });
 beforeEach(() => {
   hooks.afterReserve = null;
+  hooks.failRecordFailure = false;
+  hooks.failLockedForSuccess = false;
+  hooks.failRefund = false;
 });
 
 const A = '/api/v1/auth';
@@ -72,6 +95,28 @@ const auditCount = (u: TestUser, action: string, reasonCode: string) =>
 const throttle = (u: TestUser) =>
   t.owner.loginThrottle.findUnique({ where: { loginKey: keyOf(u) } });
 
+/**
+ * SEC-067：同時に N 件の誤った資格を送ると、照合に進めるのはちょうど5件で、残り 15 件は照合せずに
+ * ACCOUNT_LOCKED で断られる。照合した5件の応答は、5回目の失敗でロックされるため（確保の時点で
+ * すでにロックされた行を見る）ACCOUNT_LOCKED になるか、資格の誤りの code になる。
+ * 内訳：照合の数（監査の失敗の行）＝5、ACCOUNT_LOCKED が 15 件以上、資格の誤りの code は5件以下、ほかの応答はない。
+ */
+function expectFiveVerifications(
+  name: string,
+  rs: Reply[],
+  verified: number,
+  credentialCode: string,
+): void {
+  report(name, rs, verified);
+  expect(verified).toBe(5);
+  const locked = rs.filter((r) => r.body?.code === 'ACCOUNT_LOCKED').length;
+  const credential = rs.filter((r) => r.body?.code === credentialCode).length;
+  expect(locked + credential).toBe(rs.length);
+  expect(locked).toBeGreaterThanOrEqual(N - 5);
+  expect(credential).toBeLessThanOrEqual(5);
+  expect(rs.some((r) => r.status === 200)).toBe(false);
+}
+
 function report(name: string, rs: Reply[], verified: number): void {
   const codes = new Map<string, number>();
   for (const r of rs) codes.set(String(r.body?.code), (codes.get(String(r.body?.code)) ?? 0) + 1);
@@ -90,9 +135,7 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       Array.from({ length: N }, () => post(t, '/mfa/verify', l1, { code })),
     );
     const verified = await auditCount(u, 'auth.mfa.verify', 'mfa_invalid');
-    report('mfa/verify', rs, verified);
-    expect(verified).toBeLessThanOrEqual(5);
-    expect(rs.some((r) => r.status === 200)).toBe(false);
+    expectFiveVerifications('mfa/verify', rs, verified, 'MFA_CODE_INVALID');
     expect((await throttle(u))?.lockedUntil).not.toBeNull();
 
     const right = await post(t, '/mfa/verify', l2, { code: totpAt(t, u.totpSecret as Buffer) });
@@ -116,9 +159,7 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       Array.from({ length: N }, () => post(t, '/reauth', ok1, { code })),
     );
     const verified = await auditCount(u, 'auth.reauth', 'mfa_invalid');
-    report('reauth', rs, verified);
-    expect(verified).toBeLessThanOrEqual(5);
-    expect(rs.some((r) => r.status === 200)).toBe(false);
+    expectFiveVerifications('reauth', rs, verified, 'MFA_CODE_INVALID');
 
     // 正しいコードを別のセッションから送っても、ロックで断られる
     const right = await post(t, '/reauth', l2, { code: totpAt(t, u.totpSecret as Buffer, 1) });
@@ -136,9 +177,7 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       ),
     );
     const verified = await auditCount(u, 'auth.mfa.enroll', 'enroll_code_invalid');
-    report('mfa/enroll', rs, verified);
-    expect(verified).toBeLessThanOrEqual(5);
-    expect(rs.some((r) => r.status === 200)).toBe(false);
+    expectFiveVerifications('mfa/enroll', rs, verified, 'MFA_ENROLLMENT_CODE_INVALID');
 
     const right = await post(t, '/mfa/enroll', l2, { enrollmentCode: ENROLL_CODE });
     expect(right.status).toBe(401);
@@ -161,9 +200,7 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       Array.from({ length: N }, () => post(t, '/mfa/enroll/confirm', l1, { code })),
     );
     const verified = await auditCount(u, 'auth.mfa.enroll', 'mfa_invalid');
-    report('mfa/enroll/confirm', rs, verified);
-    expect(verified).toBeLessThanOrEqual(5);
-    expect(rs.some((r) => r.status === 200)).toBe(false);
+    expectFiveVerifications('mfa/enroll/confirm', rs, verified, 'MFA_CODE_INVALID');
 
     const right = await post(t, '/mfa/enroll/confirm', l2, { code: totpAt(t, secret) });
     expect(right.status).toBe(401);
@@ -186,9 +223,7 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       ),
     );
     const verified = await auditCount(u, 'auth.password.change', 'bad_current_password');
-    report('password', rs, verified);
-    expect(verified).toBeLessThanOrEqual(5);
-    expect(rs.some((r) => r.status === 200)).toBe(false);
+    expectFiveVerifications('password', rs, verified, 'CURRENT_PASSWORD_INCORRECT');
 
     const right = await post(t, '/password', l2, {
       currentPassword: u.password,
@@ -214,13 +249,17 @@ describe('SEC-053：同時の誤りでも、照合は5件以下で、ロック�
       where: { targetId: u.id, action: 'auth.login', reasonCode: 'bad_credentials' },
     });
     const argon2 = t.verifyCalls() - before;
-    report('login', rs, verified);
+    expectFiveVerifications('login', rs, verified, 'LOGIN_FAILED');
+    // 照合しなかった 15 件は、監査に reason=locked で残る（login だけが記録する）。
+    expect(
+      await t.owner.auditLog.count({
+        where: { targetId: u.id, action: 'auth.login', reasonCode: 'locked' },
+      }),
+    ).toBe(N - 5);
     process.stdout.write(
       `[SEC-053] login: Argon2 の計算 ${argon2} 回（本物のハッシュとの照合は ${verified} 回）\n`,
     );
-    expect(verified).toBeLessThanOrEqual(5);
     expect(argon2).toBe(N); // どの要求も Argon2 をちょうど1回（SEC-015）
-    expect(rs.some((r) => r.status === 200)).toBe(false);
 
     const right = await call(t, {
       method: 'POST',
@@ -477,5 +516,199 @@ describe('SEC-060：古い鍵 ID で暗号化された秘密は、確認の成�
     } finally {
       await k2.close();
     }
+  });
+});
+
+/** 6経路それぞれで、誤った資格・正しい資格の要求を送る準備（SEC-065・068）。 */
+interface PathCase {
+  name: string;
+  setup: () => Promise<{
+    u: TestUser;
+    /** 誤った資格の要求。 */
+    wrong: () => Promise<Reply>;
+    /** 正しい資格の要求（成功なら 200）。 */
+    right: () => Promise<Reply>;
+  }>;
+}
+
+const PATHS: PathCase[] = [
+  {
+    name: 'login',
+    setup: async () => {
+      const u = await createUser(t);
+      const send = (password: string) =>
+        call(t, { method: 'POST', url: `${A}/login`, body: { loginId: u.loginId, password } });
+      return { u, wrong: () => send(WRONG_PASSWORD), right: () => send(u.password) };
+    },
+  },
+  {
+    name: 'password',
+    setup: async () => {
+      const u = await createUser(t);
+      const l = await login(t, u);
+      const send = (currentPassword: string) =>
+        post(t, '/password', l, { currentPassword, newPassword: 'Brand-New-Passw0rd-7' });
+      return { u, wrong: () => send(WRONG_PASSWORD), right: () => send(u.password) };
+    },
+  },
+  {
+    name: 'mfa/verify',
+    setup: async () => {
+      const u = await createUser(t, { role: 'admin', enrolled: true });
+      const l = await login(t, u);
+      return {
+        u,
+        wrong: () => post(t, '/mfa/verify', l, { code: wrongCode(u) }),
+        right: () => post(t, '/mfa/verify', l, { code: totpAt(t, u.totpSecret as Buffer) }),
+      };
+    },
+  },
+  {
+    name: 'mfa/enroll',
+    setup: async () => {
+      const u = await createUser(t, { role: 'admin', enrollCode: { code: ENROLL_CODE } });
+      const l = await login(t, u);
+      const send = (enrollmentCode: string) => post(t, '/mfa/enroll', l, { enrollmentCode });
+      return { u, wrong: () => send('WXYZ2345WXYZ2345'), right: () => send(ENROLL_CODE) };
+    },
+  },
+  {
+    name: 'mfa/enroll/confirm',
+    setup: async () => {
+      const u = await createUser(t, { role: 'admin', enrollCode: { code: ENROLL_CODE } });
+      const l = await login(t, u);
+      const started = await post(t, '/mfa/enroll', l, { enrollmentCode: ENROLL_CODE });
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
+      const withSecret: TestUser = { ...u, totpSecret: await storedSecret(u) };
+      return {
+        u,
+        wrong: () => post(t, '/mfa/enroll/confirm', l, { code: wrongCode(withSecret) }),
+        right: () =>
+          post(t, '/mfa/enroll/confirm', l, { code: totpAt(t, withSecret.totpSecret as Buffer) }),
+      };
+    },
+  },
+  {
+    name: 'reauth',
+    setup: async () => {
+      const u = await createUser(t, { role: 'admin', enrolled: true });
+      const l = await loginAdmin(t, u);
+      return {
+        u,
+        wrong: () => post(t, '/reauth', l, { code: wrongCode(u) }),
+        right: () => post(t, '/reauth', l, { code: totpAt(t, u.totpSecret as Buffer, 1) }),
+      };
+    },
+  },
+];
+
+describe('SEC-065：誤った資格を照合した後の想定外の例外では、確保した試行を返さない（6経路）', () => {
+  it.each(PATHS)(
+    '$name：誤った資格の失敗の記録（recordFailure）が例外でも、failed_count は減らない',
+    async (c) => {
+      const { u, wrong } = await c.setup();
+      const before = (await throttle(u))?.failedCount ?? 0;
+      hooks.failRecordFailure = true;
+      const r = await wrong();
+      hooks.failRecordFailure = false;
+      expect(r.status).toBe(500);
+      expect((await throttle(u))?.failedCount).toBe(before + 1); // 確保した1件が残る（返していない）
+    },
+  );
+
+  it('login：例外を5回続けても確保が積み上がり、5回目でロックされる（数えられない推測にならない）', async () => {
+    const u = await createUser(t);
+    hooks.failRecordFailure = true;
+    for (let i = 0; i < 5; i++) {
+      await call(t, {
+        method: 'POST',
+        url: `${A}/login`,
+        body: { loginId: u.loginId, password: WRONG_PASSWORD },
+      });
+    }
+    hooks.failRecordFailure = false;
+    expect((await throttle(u))?.failedCount).toBe(5);
+    const right = await call(t, {
+      method: 'POST',
+      url: `${A}/login`,
+      body: { loginId: u.loginId, password: u.password },
+    });
+    expect(right.status).toBe(401);
+  });
+
+  it('照合の前に終わった要求（入力の誤り）は、従来どおり試行を返す', async () => {
+    const u = await createUser(t, { role: 'admin', enrolled: true });
+    const l = await login(t, u);
+    const before = (await throttle(u))?.failedCount ?? 0;
+    const r = await post(t, '/mfa/verify', l, { code: 'abc' });
+    expect(r.status).toBe(400);
+    expect((await throttle(u))?.failedCount ?? 0).toBe(before);
+  });
+
+  it('明示した「数えない結果」（規則違反の新パスワード）は試行を返す', async () => {
+    const u = await createUser(t);
+    const l = await login(t, u);
+    const r = await post(t, '/password', l, { currentPassword: u.password, newPassword: 'short' });
+    expect(r.status).toBe(400);
+    expect((await throttle(u))?.failedCount ?? 0).toBe(0);
+  });
+
+  it('RV2-004：試行の返却（releaseAttempt）が失敗しても、元のエラー（400）を 500 にしない', async () => {
+    const u = await createUser(t);
+    const l = await login(t, u);
+    hooks.failRefund = true;
+    const r = await post(t, '/password', l, { currentPassword: u.password, newPassword: 'short' });
+    hooks.failRefund = false;
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('SEC-068：正しい資格の後の想定外の例外は、失敗として数えない（試行を返す）', () => {
+  it.each(PATHS)(
+    '$name：成功のトランザクションが失敗（ロールバック）しても、failed_count は増えない',
+    async (c) => {
+      const { u, right } = await c.setup();
+      const before = (await throttle(u))?.failedCount ?? 0;
+      hooks.failLockedForSuccess = true;
+      const r = await right();
+      hooks.failLockedForSuccess = false;
+      expect(r.status).toBe(500);
+      expect((await throttle(u))?.failedCount ?? 0).toBe(before);
+    },
+  );
+
+  it('password：現在のパスワードが正しく、新パスワードのハッシュ化が SERVICE_BUSY でも、数えない', async () => {
+    const u = await createUser(t);
+    const l = await login(t, u);
+    const busy = vi.spyOn(t.hasher, 'hash').mockRejectedValue(new AppError('SERVICE_BUSY'));
+    try {
+      for (let i = 0; i < 6; i++) {
+        const r = await post(t, '/password', l, {
+          currentPassword: u.password,
+          newPassword: 'Brand-New-Passw0rd-7',
+        });
+        expect(r.status).toBe(503);
+      }
+    } finally {
+      busy.mockRestore();
+    }
+    // 6回混雑に当たっても、ロックされない（失敗は数えていない）
+    expect((await throttle(u))?.failedCount ?? 0).toBe(0);
+    const ok = await post(t, '/password', l, {
+      currentPassword: u.password,
+      newPassword: 'Brand-New-Passw0rd-7',
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+  });
+
+  it('誤った資格は、従来どおり数える（失敗の記録の例外でも減らさない）', async () => {
+    const u = await createUser(t, { role: 'admin', enrolled: true });
+    const l = await login(t, u);
+    const before = (await throttle(u))?.failedCount ?? 0;
+    hooks.failRecordFailure = true;
+    await post(t, '/mfa/verify', l, { code: wrongCode(u) });
+    hooks.failRecordFailure = false;
+    expect((await throttle(u))?.failedCount).toBe(before + 1);
   });
 });

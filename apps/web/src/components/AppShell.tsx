@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import { Link, NavLink, matchPath, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { useLogout } from '../hooks/useLogout';
+import { can } from '../lib/access';
 import { messages } from '../messages';
+import { NoticeBanner } from './NoticeBanner';
 import type { Session } from '../shared';
 
 const m = messages.nav;
@@ -103,7 +105,7 @@ function PcHeader({ session }: { session: Session }) {
             {l.label}
           </NavLink>
         ))}
-        {session.user.role === 'admin' ? (
+        {can(session.user.role, 55) ? (
           <Menu withinPortal>
             <Menu.Target>
               <button type="button" className="nav-menu-button">
@@ -187,6 +189,7 @@ export function AppShell({
       <a className="skip-link" href="#main">
         {messages.skipToMain}
       </a>
+      <NoticeBanner />
       {minimal ? (
         <MinimalHeader />
       ) : phone ? (

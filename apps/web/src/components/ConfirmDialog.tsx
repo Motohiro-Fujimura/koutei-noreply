@@ -17,6 +17,7 @@ export function ConfirmDialog({
   busy = false,
   danger = false,
   runDisabled = false,
+  focusRun = false,
   cancelLabel = messages.auth.form.cancel,
   onRun,
   onCancel,
@@ -31,6 +32,8 @@ export function ConfirmDialog({
   danger?: boolean;
   /** 例：匿名化は ID が一致するまで無効 */
   runDisabled?: boolean;
+  /** 最初の焦点を［実行］にする（競合のダイアログ：［最新を読み込む］。設計 5.4）。既定は［やめる］ */
+  focusRun?: boolean;
   cancelLabel?: string;
   onRun: () => void;
   onCancel: () => void;
@@ -51,11 +54,17 @@ export function ConfirmDialog({
         {error}
         {children}
         <Group justify="flex-end" mt="lg" gap="sm">
-          <Button variant="default" data-autofocus disabled={busy} onClick={onCancel}>
+          <Button
+            variant="default"
+            {...(focusRun ? {} : { 'data-autofocus': true })}
+            disabled={busy}
+            onClick={onCancel}
+          >
             {cancelLabel}
           </Button>
           <Button
             color={danger ? 'red' : undefined}
+            {...(focusRun ? { 'data-autofocus': true } : {})}
             disabled={busy || runDisabled}
             onClick={onRun}
             loading={busy}

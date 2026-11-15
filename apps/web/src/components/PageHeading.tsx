@@ -14,7 +14,7 @@ export function PageHeading({ title }: { title: string }) {
 
   return (
     <h1 ref={ref} tabIndex={-1}>
-      {title}
+      <bdi>{title}</bdi>
     </h1>
   );
 }
