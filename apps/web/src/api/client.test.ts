@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { jsonResponse, makeSession, problemResponse } from '../test/helpers';
+import { apiFetch, onUnauthenticated } from './client';
+import { getCsrfToken, setCsrfToken } from './csrf';
+import { getForcedLoginNotice, setForcedLoginNotice } from './loginNotice';
+import { ApiError } from './problem';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setCsrfToken(null);
+  onUnauthenticated(null);
+});
+
+function headersOf(call: unknown[] | undefined): Record<string, string> {
+  const init = call?.[1] as RequestInit | undefined;
+  return (init?.headers ?? {}) as Record<string, string>;
+}
+
+describe('apiFetch', () => {
+  it('/api/v1 に Cookie つきで要求し、JSON を返す', async () => {
+    const fetchMock = vi.fn(async (..._args: unknown[]) => jsonResponse({ ok: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await apiFetch<{ ok: number }>('/tasks', { query: { page: 2, q: undefined } });
+    expect(result).toEqual({ ok: 1 });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/v1/tasks?page=2');
+    expect(init.credentials).toBe('same-origin');
+    expect(headersOf(fetchMock.mock.calls[0])['X-CSRF-Token']).toBeUndefined();
+  });
+
+  it('変更系には CSRF トークンと JSON の Content-Type を付ける', async () => {
+    setCsrfToken('tok-1');
+    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await apiFetch('/auth/logout', { method: 'POST', body: { a: 1 } });
+    expect(result).toBeUndefined();
+    const headers = headersOf(fetchMock.mock.calls[0]);
+    expect(headers['X-CSRF-Token']).toBe('tok-1');
+    expect(headers['Content-Type']).toContain('application/json');
+  });
+
+  it('失敗は ApiError で投げる', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(404, 'NOT_FOUND')),
+    );
+    await expect(apiFetch('/tasks/x')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('通信できないときは NETWORK_ERROR の ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    const error = await apiFetch('/tasks').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).isNetworkError).toBe(true);
+  });
+
+  it('403 CSRF_TOKEN_INVALID はトークンを取り直して1回だけ再送する', async () => {
+    setCsrfToken('old');
+    const session = { ...makeSession(), csrfToken: 'new' };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/session')) return jsonResponse(session);
+      const token = (init?.headers as Record<string, string>)['X-CSRF-Token'];
+      return token === 'new'
+        ? jsonResponse({ done: true })
+        : problemResponse(403, 'CSRF_TOKEN_INVALID');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiFetch('/tasks', { method: 'POST', body: {} })).resolves.toEqual({ done: true });
+    expect(getCsrfToken()).toBe('new');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('CSRF の再送でも失敗したら、それ以上再送しない', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/auth/session')
+        ? jsonResponse(makeSession())
+        : problemResponse(403, 'CSRF_TOKEN_INVALID'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiFetch('/tasks', { method: 'POST', body: {} })).rejects.toMatchObject({
+      code: 'CSRF_TOKEN_INVALID',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('401 UNAUTHENTICATED で登録済みの処理を呼び、CSRF トークンを捨てる', async () => {
+    setCsrfToken('tok');
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(401, 'UNAUTHENTICATED')),
+    );
+    await expect(apiFetch('/tasks')).rejects.toMatchObject({ status: 401 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(getCsrfToken()).toBeNull();
+  });
+
+  it('LOGIN_FAILED（401）では処理を呼ばない', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(401, 'LOGIN_FAILED')),
+    );
+    await expect(apiFetch('/auth/login', { method: 'POST', body: {} })).rejects.toMatchObject({
+      code: 'LOGIN_FAILED',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACCOUNT_LOCKED', 'INITIAL_PASSWORD_EXPIRED'])(
+    'セッションのある要求で %s（401）：セッションの破棄の処理を呼び、案内を覚える（RV1-005）',
+    async (code) => {
+      setCsrfToken('tok');
+      const handler = vi.fn();
+      onUnauthenticated(handler);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => problemResponse(401, code)),
+      );
+      await expect(apiFetch('/auth/password', { method: 'POST', body: {} })).rejects.toMatchObject({
+        code,
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(getCsrfToken()).toBeNull();
+      expect(getForcedLoginNotice()).toBe(
+        code === 'ACCOUNT_LOCKED' ? 'locked' : 'initialPasswordExpired',
+      );
+      setForcedLoginNotice(null);
+    },
+  );
+
+  it('ログイン（/auth/login）の ACCOUNT_LOCKED は、処理を呼ばない（その場に文言を出す）', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(401, 'ACCOUNT_LOCKED')),
+    );
+    await expect(apiFetch('/auth/login', { method: 'POST', body: {} })).rejects.toMatchObject({
+      code: 'ACCOUNT_LOCKED',
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(getForcedLoginNotice()).toBeNull();
+  });
+
+  it('"/" で始まらないパスは拒否する', async () => {
+    await expect(apiFetch('https://evil.example/x')).rejects.toThrow();
+  });
+});

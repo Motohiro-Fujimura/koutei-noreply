@@ -1,0 +1,96 @@
+' ==============================================================
+' 「かんばんボード」シート用マクロ
+'
+' 【貼り付け方】
+'  1. このブック（タスク進行ボード_VBA版.xlsm）を開く
+'  2. Alt + F11 でVBエディターを開く
+'  3. 左側のプロジェクトツリーから「Microsoft Excel Objects」→
+'     「かんばんボード」をダブルクリックしてコード画面を開く
+'  4. 右側の白い画面に、この下の行から最後まで（Private Sub 〜 End Sub 全体）を
+'     すべてコピーして貼り付ける
+'  5. Ctrl + S で保存（「マクロを保持する」を選択）
+'  6. Alt + F11 でExcelに戻る
+' ==============================================================
+
+Private Sub Worksheet_BeforeDoubleClick(ByVal Target As Range, ByVal Cancel As Boolean)
+    Dim stages(0 To 4) As String
+    stages(0) = "未対応": stages(1) = "対応中": stages(2) = "対応済み"
+    stages(3) = "確認済み": stages(4) = "完了"
+
+    Const FIRST_CARD_ROW As Long = 3
+    Const LAST_CARD_ROW As Long = 42
+    Const HEADER_ROW As Long = 2
+    Const COLS_PER_STAGE As Long = 6
+    Const MAX_COL As Long = 29
+
+    Dim col As Long, r As Long
+    col = Target.Column
+    r = Target.Row
+
+    If col > MAX_COL Then Exit Sub
+    If r <> HEADER_ROW And (r < FIRST_CARD_ROW Or r > LAST_CARD_ROW) Then Exit Sub
+
+    Dim stageIdx As Long
+    stageIdx = (col - 1) \ COLS_PER_STAGE
+    If stageIdx > 4 Then Exit Sub
+
+    Dim base As Long
+    base = stageIdx * COLS_PER_STAGE
+    Dim helperCol As Long, prevCol As Long, d1 As Long, d2 As Long, nextCol As Long
+    helperCol = base + 1
+    prevCol = base + 2
+    d1 = base + 3
+    d2 = base + 4
+    nextCol = base + 5
+
+    Dim taskList As Worksheet
+    Set taskList = ThisWorkbook.Sheets("タスク一覧")
+
+    If r = HEADER_ROW Then
+        If col >= d1 And col <= d2 Then
+            Cancel = True
+            QuickAddTask taskList, stages(stageIdx)
+        End If
+        Exit Sub
+    End If
+
+    Dim helperVal As Variant
+    helperVal = Me.Cells(r, helperCol).Value
+    If helperVal = "" Then Exit Sub
+
+    Dim taskRow As Long
+    taskRow = CLng(helperVal)
+
+    If col = prevCol And stageIdx > 0 Then
+        Cancel = True
+        MoveStage taskList, taskRow, stageIdx - 1
+    ElseIf col = nextCol And stageIdx < 4 Then
+        Cancel = True
+        MoveStage taskList, taskRow, stageIdx + 1
+    ElseIf col >= d1 And col <= d2 Then
+        Cancel = True
+        taskList.Activate
+        taskList.Cells(taskRow, 3).Select
+    End If
+End Sub
+
+Private Sub MoveStage(ByVal taskList As Worksheet, ByVal taskRow As Long, ByVal newIdx As Long)
+    Dim stages(0 To 4) As String
+    stages(0) = "未対応": stages(1) = "対応中": stages(2) = "対応済み"
+    stages(3) = "確認済み": stages(4) = "完了"
+
+    If newIdx < 0 Or newIdx > 4 Then Exit Sub
+    taskList.Cells(taskRow, 5).Value = stages(newIdx)   ' E列＝進捗ステータス
+End Sub
+
+Private Sub QuickAddTask(ByVal taskList As Worksheet, ByVal stageName As String)
+    Dim lastRow As Long
+    lastRow = taskList.Cells(taskList.Rows.Count, 3).End(xlUp).Row + 1
+    If lastRow < 3 Then lastRow = 3
+
+    taskList.Cells(lastRow, 5).Value = stageName
+    taskList.Activate
+    taskList.Cells(lastRow, 2).Select
+    MsgBox "「" & stageName & "」で新しいタスクの行を用意しました。" & vbCrLf & _
+           "案件区分から入力してください。", vbInformation, "新規タスク"
+End Sub

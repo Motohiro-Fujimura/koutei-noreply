@@ -1,0 +1,404 @@
+// 15 テーブルの定義。根拠：docs/03_design/詳細設計_データ.md（DES-036〜050）。
+//
+// このスキーマで表せないもの（部分一意索引・降順以外の索引・CHECK・複合外部キー・トリガー・関数・
+// ロール・権限・`GENERATED ALWAYS AS IDENTITY`・`COLLATE "C"`）は、
+// prisma/migrations/ の手書き SQL にある（DES-048）。変更するときは両方をそろえること。
+//
+// 命名：表・列は snake_case の複数形、モデルは PascalCase 単数形（@@map・@map で対応づける）。
+// 日時は timestamptz(3)、工数は numeric(5,2)。float／double は使わない。
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  admin
+  member
+  viewer
+
+  @@map("user_role")
+}
+
+enum HistoryEntity {
+  task
+  process
+
+  @@map("history_entity")
+}
+
+enum HistoryOp {
+  create
+  update
+  delete
+  import
+
+  @@map("history_op")
+}
+
+enum ImportStatus {
+  validated
+  committed
+  discarded
+
+  @@map("import_status")
+}
+
+// E01 DES-037
+model User {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loginId                  String    @unique(map: "uq_users_login_id") @map("login_id") @db.VarChar(64)
+  displayName              String    @unique(map: "uq_users_display_name") @map("display_name") @db.VarChar(50)
+  role                     UserRole
+  isActive                 Boolean   @default(true) @map("is_active")
+  passwordHash             String    @map("password_hash") @db.VarChar(255)
+  mustChangePassword       Boolean   @default(true) @map("must_change_password")
+  initialPasswordExpiresAt DateTime? @map("initial_password_expires_at") @db.Timestamptz(3)
+  passwordChangedAt        DateTime? @map("password_changed_at") @db.Timestamptz(3)
+  totpSecretEnc            Bytes?    @map("totp_secret_enc")
+  totpEnrolledAt           DateTime? @map("totp_enrolled_at") @db.Timestamptz(3)
+  totpLastStep             BigInt?   @map("totp_last_step")
+  mfaEnrollCodeHash        Bytes?    @map("mfa_enroll_code_hash")
+  mfaEnrollCodeExpiresAt   DateTime? @map("mfa_enroll_code_expires_at") @db.Timestamptz(3)
+  mfaEnrollCodeIssuedById  String?   @map("mfa_enroll_code_issued_by") @db.Uuid
+  anonymizedAt             DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  version                  Int       @default(1)
+  // 変更番号。トリガー set_change_no() が常に上書きする（0003）。Prisma の必須列の都合で既定値 0 を置く。
+  changeNo                 BigInt    @default(0) @map("change_no")
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById              String?   @map("updated_by") @db.Uuid
+
+  mfaEnrollCodeIssuedBy User?  @relation("UserMfaIssuer", fields: [mfaEnrollCodeIssuedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  mfaEnrollCodeIssued   User[] @relation("UserMfaIssuer")
+  updatedBy             User?  @relation("UserUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedUsers          User[] @relation("UserUpdatedBy")
+
+  sessions               Session[]
+  memberships            ProjectMember[]       @relation("MemberUser")
+  addedMembers           ProjectMember[]       @relation("MemberAddedBy")
+  plannedTasks           Task[]                @relation("TaskPlannedAssignee")
+  actualTasks            Task[]                @relation("TaskActualAssignee")
+  createdTasks           Task[]                @relation("TaskCreatedBy")
+  updatedTasks           Task[]                @relation("TaskUpdatedBy")
+  deletedTasks           Task[]                @relation("TaskDeletedBy")
+  changeHistories        ChangeHistory[]
+  auditLogs              AuditLog[]
+  csvImports             CsvImport[]
+  createdNotices         Notice[]              @relation("NoticeCreatedBy")
+  updatedNotices         Notice[]              @relation("NoticeUpdatedBy")
+  updatedCategories      Category[]
+  updatedProjects        Project[]
+  updatedProcesses       Process[]
+  updatedStatuses        Status[]
+  updatedSettings        Setting[]
+
+  @@map("users")
+}
+
+// E02 DES-037。id_hash は SHA-256（32 バイト）。元のセッション ID は保存しない。
+model Session {
+  idHash            Bytes     @id @map("id_hash")
+  userId            String    @map("user_id") @db.Uuid
+  csrfToken         String    @map("csrf_token") @db.VarChar(64)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastActivityAt    DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(3)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.Timestamptz(3)
+  mfaVerifiedAt     DateTime? @map("mfa_verified_at") @db.Timestamptz(3)
+  reauthAt          DateTime? @map("reauth_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId], map: "idx_sessions_user_id")
+  @@index([absoluteExpiresAt], map: "idx_sessions_expiry")
+  @@index([lastActivityAt], map: "idx_sessions_last_activity")
+  @@map("sessions")
+}
+
+// E03 DES-037。login_key はログイン ID の HMAC-SHA256（16 進 64 文字）。
+model LoginThrottle {
+  loginKey     String    @id @map("login_key") @db.Char(64)
+  failedCount  Int       @default(0) @map("failed_count") @db.SmallInt
+  lockedUntil  DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastFailedAt DateTime  @default(now()) @map("last_failed_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([updatedAt], map: "idx_login_throttles_updated_at")
+  @@map("login_throttles")
+}
+
+// E06 DES-038。名前の一意は部分一意索引 uq_categories_name_active（0002）。
+model Category {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String    @db.VarChar(50)
+  sortOrder   Int       @map("sort_order")
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  version     Int       @default(1)
+  changeNo    BigInt    @default(0) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById String?   @map("updated_by") @db.Uuid
+
+  updatedBy User?     @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  projects  Project[]
+
+  @@map("categories")
+}
+
+// E04 DES-038。物理削除も論理削除もしない（アーカイブのみ）。
+model Project {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String    @unique(map: "uq_projects_name") @db.VarChar(100)
+  categoryId  String    @map("category_id") @db.Uuid
+  description String?   @db.VarChar(2000)
+  startDate   DateTime? @map("start_date") @db.Date
+  endDate     DateTime? @map("end_date") @db.Date
+  isArchived  Boolean   @default(false) @map("is_archived")
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(3)
+  version     Int       @default(1)
+  changeNo    BigInt    @default(0) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById String?   @map("updated_by") @db.Uuid
+
+  category  Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?            @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  members   ProjectMember[]
+  processes Process[]
+  tasks     Task[]
+  histories ChangeHistory[]
+
+  @@index([categoryId], map: "idx_projects_category")
+  @@map("projects")
+}
+
+// E05 DES-038。除外は deleted_at（論理削除）。版管理はせず change_no のみ。
+// 部分索引 idx_project_members_user（有効なメンバーだけ）は 0002。
+model ProjectMember {
+  projectId String    @map("project_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  addedAt   DateTime  @default(now()) @map("added_at") @db.Timestamptz(3)
+  addedById String?   @map("added_by") @db.Uuid
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  changeNo  BigInt    @default(0) @map("change_no")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user    User    @relation("MemberUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  addedBy User?   @relation("MemberAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([projectId, userId])
+  @@index([changeNo], map: "idx_project_members_change_no")
+  @@map("project_members")
+}
+
+// E07 DES-038。親の工程を指す列を持たない＝工程の下に工程は作れない（REQ-013）。
+// 工程名の部分一意 uq_processes_project_name は 0002。
+model Process {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId   String    @map("project_id") @db.Uuid
+  name        String    @db.VarChar(100)
+  sortOrder   Int       @map("sort_order")
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  version     Int       @default(1)
+  changeNo    BigInt    @default(0) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById String?   @map("updated_by") @db.Uuid
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tasks     Task[]
+
+  @@unique([projectId, id], map: "uq_processes_project_id_id")
+  @@index([changeNo], map: "idx_processes_change_no")
+  @@map("processes")
+}
+
+// E08 DES-039。状態名の部分一意 uq_statuses_name_active は 0002。
+model Status {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String    @db.VarChar(30)
+  sortOrder   Int       @map("sort_order")
+  isDone      Boolean   @default(false) @map("is_done")
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  version     Int       @default(1)
+  changeNo    BigInt    @default(0) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById String?   @map("updated_by") @db.Uuid
+
+  updatedBy User?  @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tasks     Task[]
+
+  @@map("statuses")
+}
+
+// E10 DES-039。created_at は持たない。
+model Setting {
+  key         String   @id @db.VarChar(50)
+  value       Json     @db.JsonB
+  version     Int      @default(1)
+  changeNo    BigInt   @default(0) @map("change_no")
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById String?  @map("updated_by") @db.Uuid
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("settings")
+}
+
+// E14 DES-039。削除の操作は設けない（終了は display_until の変更）。
+model Notice {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  body             String    @db.VarChar(1000)
+  displayFrom      DateTime  @map("display_from") @db.Timestamptz(3)
+  displayUntil     DateTime  @map("display_until") @db.Timestamptz(3)
+  maintenanceStart DateTime? @map("maintenance_start") @db.Timestamptz(3)
+  maintenanceEnd   DateTime? @map("maintenance_end") @db.Timestamptz(3)
+  createdById      String    @map("created_by") @db.Uuid
+  version          Int       @default(1)
+  changeNo         BigInt    @default(0) @map("change_no")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById      String?   @map("updated_by") @db.Uuid
+
+  createdBy User  @relation("NoticeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User? @relation("NoticeUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("notices")
+}
+
+// E09 DES-040。process 関係は (project_id, process_id) の複合外部キー（MATCH SIMPLE。B-3）。
+// 外部キーの実体は 0002（参照先の一意索引の後）。sort_key は COLLATE "C"（0001 で手書き）。
+// 部分索引（削除済みを除く）は 0002。idx_tasks_change_no だけは削除済みを含める（ポーリング）。
+model Task {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId         String    @map("project_id") @db.Uuid
+  processId         String?   @map("process_id") @db.Uuid
+  name              String    @db.VarChar(100)
+  statusId          String    @map("status_id") @db.Uuid
+  plannedStartDate  DateTime? @map("planned_start_date") @db.Date
+  plannedEndDate    DateTime? @map("planned_end_date") @db.Date
+  plannedHours      Decimal?  @map("planned_hours") @db.Decimal(5, 2)
+  actualHours       Decimal?  @map("actual_hours") @db.Decimal(5, 2)
+  plannedAssigneeId String?   @map("planned_assignee_id") @db.Uuid
+  actualAssigneeId  String?   @map("actual_assignee_id") @db.Uuid
+  actualStartAt     DateTime? @map("actual_start_at") @db.Timestamptz(3)
+  actualEndAt       DateTime? @map("actual_end_at") @db.Timestamptz(3)
+  progress          Int       @default(0) @db.SmallInt
+  memo              String?   @db.VarChar(2000)
+  sortKey           String    @map("sort_key") @db.VarChar(64)
+  createdById       String    @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedById       String    @map("updated_by") @db.Uuid
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  version           Int       @default(1)
+  changeNo          BigInt    @default(0) @map("change_no")
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
+  deletedById       String?   @map("deleted_by") @db.Uuid
+
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  process         Process? @relation(fields: [projectId, processId], references: [projectId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_tasks_process_same_project")
+  status          Status   @relation(fields: [statusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  plannedAssignee User?    @relation("TaskPlannedAssignee", fields: [plannedAssigneeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actualAssignee  User?    @relation("TaskActualAssignee", fields: [actualAssigneeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy       User     @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy       User     @relation("TaskUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deletedBy       User?    @relation("TaskDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([changeNo], map: "idx_tasks_change_no")
+  @@map("tasks")
+}
+
+// E11 DES-041。追記専用。id は GENERATED ALWAYS AS IDENTITY（0001 で手書き）。
+// entity_id は論理参照（外部キーなし）。app_user は INSERT・SELECT のみ（0004）。
+model ChangeHistory {
+  id         BigInt        @id @default(autoincrement())
+  batchId    String        @map("batch_id") @db.Uuid
+  entityType HistoryEntity @map("entity_type")
+  entityId   String        @map("entity_id") @db.Uuid
+  projectId  String        @map("project_id") @db.Uuid
+  operation  HistoryOp
+  fieldName  String?       @map("field_name") @db.VarChar(40)
+  oldValue   String?       @map("old_value")
+  newValue   String?       @map("new_value")
+  actorId    String        @map("actor_id") @db.Uuid
+  occurredAt DateTime      @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  importId   String?       @map("import_id") @db.Uuid
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor   User    @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([entityId, occurredAt(sort: Desc), id(sort: Desc)], map: "idx_ch_entity")
+  @@index([projectId, occurredAt(sort: Desc), id(sort: Desc)], map: "idx_ch_project")
+  @@index([occurredAt], map: "brin_ch_occurred_at", type: Brin)
+  @@map("change_histories")
+}
+
+// E13 DES-042。追記専用。occurred_at はトリガーで now() に固定（SEC-012、0004）。
+// detail に秘密の値を入れない（共有パッケージの redact() を通す）。
+model AuditLog {
+  id               BigInt   @id @default(autoincrement())
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  actorUserId      String?  @map("actor_user_id") @db.Uuid
+  attemptedLoginId String?  @map("attempted_login_id") @db.VarChar(64)
+  action           String   @db.VarChar(40)
+  targetType       String?  @map("target_type") @db.VarChar(30)
+  targetId         String?  @map("target_id") @db.VarChar(64)
+  result           String   @db.VarChar(10)
+  reasonCode       String?  @map("reason_code") @db.VarChar(40)
+  detail           Json?    @db.JsonB
+  ipAddress        String?  @map("ip_address") @db.Inet
+  requestId        String?  @map("request_id") @db.Uuid
+
+  actorUser User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([occurredAt], map: "brin_audit_occurred_at", type: Brin)
+  @@index([actorUserId, occurredAt(sort: Desc)], map: "idx_audit_actor")
+  @@map("audit_logs")
+}
+
+// E12 DES-043。一時データ（24 時間）。ファイルの内容は保存しない。
+model CsvImport {
+  id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdById         String       @map("created_by") @db.Uuid
+  fileName            String       @map("file_name") @db.VarChar(255)
+  fileSha256          String       @map("file_sha256") @db.Char(64)
+  encoding            String       @db.VarChar(16)
+  status              ImportStatus @default(validated)
+  totalRows           Int          @map("total_rows")
+  excludedExampleRows Int          @default(0) @map("excluded_example_rows")
+  unknownColumns      Json         @default("[]") @map("unknown_columns") @db.JsonB
+  summary             Json         @db.JsonB
+  warnings            Json         @default("[]") @db.JsonB
+  mapping             Json?        @db.JsonB
+  result              Json?        @db.JsonB
+  expiresAt           DateTime     @default(dbgenerated("(now() + '24:00:00'::interval)")) @map("expires_at") @db.Timestamptz(3)
+  committedAt         DateTime?    @map("committed_at") @db.Timestamptz(3)
+  version             Int          @default(1)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime     @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  createdBy User           @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  rows      CsvImportRow[]
+
+  @@index([expiresAt], map: "idx_csv_imports_expiry")
+  @@map("csv_imports")
+}
+
+// E12 の一部 DES-043。確定・破棄・期限で削除（親の削除に連動）。
+model CsvImportRow {
+  importId String  @map("import_id") @db.Uuid
+  rowNo    Int     @map("row_no")
+  sourceNo String? @map("source_no") @db.VarChar(20)
+  data     Json    @db.JsonB
+
+  import CsvImport @relation(fields: [importId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([importId, rowNo])
+  @@map("csv_import_rows")
+}

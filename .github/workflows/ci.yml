@@ -1,0 +1,98 @@
+# CI：lint・型検査・単体試験・ビルド、DB を使う検査（ADR-006、実装メモ 2.1・3章）
+# 本番へのデプロイはここでは行わない（リリース部の担当。人の明示承認が必要）。
+# Actions はコミット SHA で固定している（版はコメント。更新は Dependabot の提案を確認して取り込む。SEC-046）。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 既定は読み取りのみ。必要なジョブだけ権限を足す。
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: lint・型検査・単体試験・ビルド
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0 版はルートの packageManager から読む
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Prisma Client の生成物（src/generated。git 管理外）が、lint（型情報を使う規則）・型検査・試験の前に必要
+      - run: pnpm --filter @app/api prisma:generate
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # 試験はパッケージを1つずつ実行する（ルートの test が --workspace-concurrency=1。web の jsdom が他と並列で遅くなるのを避ける。RV1-010）
+      - run: pnpm test
+      - run: pnpm build
+      # 本番の成果物に入る依存の脆弱性（開発用の依存は対象外。SEC-045・047）
+      - run: pnpm audit --prod --audit-level=moderate
+
+  db:
+    name: DB（マイグレーション適用・ドリフト検査・権限の試験）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17 # ダイジェストでの固定は、リリース部の CI 整備で行う（SEC-046 の残り）
+        env:
+          # CI の使い捨てコンテナ（ジョブの中だけ・外部に公開しない）。パスワードを持たない設定にして、
+          # リポジトリに秘密の値を置かない。
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # test:db は Prisma Client（生成物）を読み込む。生成してから実行する
+      - run: pnpm --filter @app/api prisma:generate
+
+      - name: ロールと試験用 DB を作る（開発と同じ scripts/db/roles.sql）
+        run: |
+          OWNER_PW="$(openssl rand -hex 16)"
+          USER_PW="$(openssl rand -hex 16)"
+          echo "::add-mask::$OWNER_PW"
+          echo "::add-mask::$USER_PW"
+          OWNER_PW="$OWNER_PW" USER_PW="$USER_PW" DB_NAMES="koutei_test" \
+            psql -h localhost -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -f scripts/db/roles.sql
+          # 以降のステップに接続情報を渡す（マスクされた値）
+          echo "TEST_DATABASE_URL=postgresql://app_user:${USER_PW}@localhost:5432/koutei_test" >> "$GITHUB_ENV"
+          echo "TEST_MIGRATION_DATABASE_URL=postgresql://app_owner:${OWNER_PW}@localhost:5432/koutei_test" >> "$GITHUB_ENV"
+
+      - name: マイグレーションを適用する（app_owner）
+        run: node scripts/with-test-db.mjs prisma migrate deploy
+        working-directory: apps/api
+
+      - name: ドリフト検査（マイグレーション適用後の DB と schema.prisma に差がないこと）
+        run: node scripts/with-test-db.mjs prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+        working-directory: apps/api
+
+      - name: 手書き部分（部分一意索引・CHECK・トリガー・権限）の存在確認と権限の試験
+        run: pnpm test:db
+        working-directory: apps/api

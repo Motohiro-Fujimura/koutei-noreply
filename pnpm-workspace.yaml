@@ -1,0 +1,10 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'infra/*'
+
+# ビルドスクリプトの実行を許可するパッケージ（それ以外は実行しない）
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - prisma
+  - esbuild

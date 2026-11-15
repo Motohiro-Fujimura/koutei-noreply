@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>タスク進行ボード</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ==========================================================
+     タスク進行ボード（埋め込みウィジェット）
+     このコメントから </div><!-- /#kanban-app --> までを、
+     既存サイトの好きな場所にそのまま貼り付けられます。
+     css/style.css と js/app.js への相対パスは、配置場所に
+     合わせて調整してください。
+     ========================================================== -->
+<div id="kanban-app">
+
+  <div class="kb-header">
+    <h1><span class="mark"></span>タスク進行ボード</h1>
+    <span class="status-line" id="kb-statusLine">読み込み中…</span>
+    <div class="spacer"></div>
+    <button class="btn btn-ghost" id="kb-clearSampleBtn" hidden>サンプルを削除</button>
+    <button class="btn btn-primary" id="kb-newTaskBtn">＋ 新規タスク</button>
+  </div>
+
+  <div class="board-wrap">
+    <div class="board" id="kb-board"></div>
+  </div>
+
+  <div class="overlay" id="kb-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="kb-modalTitle">
+      <h2 id="kb-modalTitle">新規タスク</h2>
+      <div class="sub" id="kb-modalSub"></div>
+      <form id="kb-taskForm">
+        <div class="form-grid">
+          <label class="f">案件区分
+            <input type="text" id="kb-fCaseType" placeholder="例）新規開発" required>
+          </label>
+          <label class="f">案件名
+            <input type="text" id="kb-fCaseName" placeholder="例）〇〇システム改修" required>
+          </label>
+          <label class="f full">タスク
+            <input type="text" id="kb-fTask" placeholder="例）要件定義書レビュー" required>
+          </label>
+          <label class="f">進捗ステータス
+            <select id="kb-fStage"></select>
+          </label>
+          <label class="f">予定納期
+            <input type="date" id="kb-fDueDate">
+          </label>
+          <label class="f">予定工数（時間）
+            <input type="number" id="kb-fPlannedHours" step="0.25" min="0" inputmode="decimal">
+          </label>
+          <label class="f">実工数（時間）
+            <input type="number" id="kb-fActualHours" step="0.25" min="0" inputmode="decimal">
+          </label>
+          <label class="f">予定担当者
+            <input type="text" id="kb-fPlannedAssignee" placeholder="例）山田">
+          </label>
+          <label class="f">実担当者
+            <input type="text" id="kb-fActualAssignee" placeholder="例）山田">
+          </label>
+          <label class="f">開始日時
+            <input type="datetime-local" id="kb-fStartAt">
+          </label>
+          <label class="f">終了日時
+            <input type="datetime-local" id="kb-fEndAt">
+          </label>
+          <div class="full diff-readout">
+            <span class="l">予実差異工数（実工数－予定工数）</span>
+            <span class="v mono" id="kb-diffReadout">0.00h</span>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger" id="kb-deleteBtn" hidden>削除</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-ghost" id="kb-cancelBtn">キャンセル</button>
+          <button type="submit" class="btn btn-primary" id="kb-saveBtn">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</div><!-- /#kanban-app -->
+
+<script src="js/app.js"></script>
+</body>
+</html>

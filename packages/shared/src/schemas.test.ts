@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import {
+  dateOnlySchema,
+  dateTimeMinuteSchema,
+  displayNameSchema,
+  hoursSchema,
+  isOrdered,
+  loginIdSchema,
+  optionalText,
+  pageQuerySchema,
+  passwordShapeIssues,
+  progressSchema,
+  requiredText,
+  uuidSchema,
+  versionSchema,
+} from './schemas.js';
+import { zodIssuesToFieldErrors } from './validation.js';
+
+/** 検査に失敗したときの最初の機械判定コード。成功なら undefined。 */
+function firstCode(schema: z.ZodType, input: unknown): string | undefined {
+  const r = schema.safeParse(input);
+  return r.success ? undefined : zodIssuesToFieldErrors(r.error)[0]?.code;
+}
+
+describe('requiredText（タスク名：1〜100文字）', () => {
+  const name = requiredText({ max: 100 });
+  it('境界：1文字と100文字は通り、101文字は TOO_LONG', () => {
+    expect(name.parse('あ')).toBe('あ');
+    expect(name.parse('a'.repeat(100))).toHaveLength(100);
+    expect(firstCode(name, 'a'.repeat(101))).toBe('TOO_LONG');
+  });
+  it('文字数はコードポイントで数える（サロゲートペアは1文字）', () => {
+    expect(name.parse('𠮷'.repeat(100))).toBeTruthy();
+    expect(firstCode(name, '𠮷'.repeat(101))).toBe('TOO_LONG');
+  });
+  it('前後の空白（全角を含む）を除き、空になれば REQUIRED', () => {
+    expect(name.parse('　 名前 　')).toBe('名前');
+    expect(firstCode(name, '  　 ')).toBe('REQUIRED');
+  });
+  it('未指定は REQUIRED、型違いは INVALID_TYPE', () => {
+    expect(firstCode(name, undefined)).toBe('REQUIRED');
+    expect(firstCode(name, 123)).toBe('INVALID_TYPE');
+  });
+  it('制御文字は INVALID_FORMAT。改行は 1 行の項目では不可、multiline のときだけ許し CRLF は LF にそろえる', () => {
+    expect(firstCode(name, 'a\u0007b')).toBe('INVALID_FORMAT');
+    expect(firstCode(name, 'a\u0000b')).toBe('INVALID_FORMAT');
+    expect(firstCode(name, 'a\nb')).toBe('INVALID_FORMAT');
+    expect(firstCode(name, 'a\r\nb')).toBe('INVALID_FORMAT');
+    expect(requiredText({ max: 10, multiline: true }).parse('a\r\nb')).toBe('a\nb');
+    expect(firstCode(optionalText({ max: 10 }), 'a\nb')).toBe('INVALID_FORMAT');
+    expect(optionalText({ max: 10, multiline: true }).parse('a\r\nb')).toBe('a\nb');
+    expect(firstCode(displayNameSchema, 'a\nb')).toBe('INVALID_FORMAT');
+  });
+});
+
+describe('optionalText（メモ：2000文字）', () => {
+  const memo = optionalText({ max: 2000 });
+  it('null は未入力として通り、空文字は INVALID_FORMAT', () => {
+    expect(memo.parse(null)).toBeNull();
+    expect(firstCode(memo, '')).toBe('INVALID_FORMAT');
+  });
+  it('境界：2000文字は通り、2001文字は TOO_LONG', () => {
+    expect(memo.parse('a'.repeat(2000))).toHaveLength(2000);
+    expect(firstCode(memo, 'a'.repeat(2001))).toBe('TOO_LONG');
+  });
+});
+
+describe('hoursSchema（工数）', () => {
+  it.each([
+    ['0', '0.00'],
+    ['0.00', '0.00'],
+    ['1.33', '1.33'],
+    ['8', '8.00'],
+    ['1.5', '1.50'],
+    ['999.99', '999.99'],
+  ])('%s は保存できる（%s にそろう）', (input, expected) => {
+    expect(hoursSchema.parse(input)).toBe(expected);
+  });
+  it.each([
+    ['-1', 'OUT_OF_RANGE'],
+    ['1000', 'OUT_OF_RANGE'],
+    ['0.333', 'DECIMAL_SCALE'],
+    ['1.333', 'DECIMAL_SCALE'],
+    ['abc', 'INVALID_FORMAT'],
+    ['', 'INVALID_FORMAT'],
+    ['1e2', 'INVALID_FORMAT'],
+    ['0001', 'INVALID_FORMAT'],
+    ['１２', 'INVALID_FORMAT'],
+  ])('%s は拒否（%s）', (input, code) => {
+    expect(firstCode(hoursSchema, input)).toBe(code);
+  });
+  it('JSON の数値は受け付けない', () => {
+    expect(firstCode(hoursSchema, 8)).toBe('INVALID_TYPE');
+  });
+});
+
+describe('progressSchema', () => {
+  it('境界：0 と 100 は通り、-1 と 101 は OUT_OF_RANGE', () => {
+    expect(progressSchema.parse(0)).toBe(0);
+    expect(progressSchema.parse(100)).toBe(100);
+    expect(firstCode(progressSchema, -1)).toBe('OUT_OF_RANGE');
+    expect(firstCode(progressSchema, 101)).toBe('OUT_OF_RANGE');
+  });
+  it('小数・文字列は INVALID_TYPE', () => {
+    expect(firstCode(progressSchema, 50.5)).toBe('INVALID_TYPE');
+    expect(firstCode(progressSchema, '50')).toBe('INVALID_TYPE');
+  });
+});
+
+describe('dateOnlySchema', () => {
+  it('範囲の端は通る', () => {
+    expect(dateOnlySchema.parse('2000-01-01')).toBe('2000-01-01');
+    expect(dateOnlySchema.parse('2099-12-31')).toBe('2099-12-31');
+    expect(dateOnlySchema.parse('2024-02-29')).toBe('2024-02-29');
+  });
+  it.each([
+    ['1999-12-31', 'OUT_OF_RANGE'],
+    ['2100-01-01', 'OUT_OF_RANGE'],
+    ['2023-02-29', 'INVALID_FORMAT'],
+    ['2026-13-01', 'INVALID_FORMAT'],
+    ['2026/09/15', 'INVALID_FORMAT'],
+    ['12345', 'INVALID_FORMAT'],
+  ])('%s は拒否（%s）', (input, code) => {
+    expect(firstCode(dateOnlySchema, input)).toBe(code);
+  });
+});
+
+describe('dateTimeMinuteSchema（実績日時）', () => {
+  it('オフセット付き・Z の分単位を UTC の Date にする', () => {
+    expect(dateTimeMinuteSchema.parse('2026-09-15T09:00+09:00').toISOString()).toBe(
+      '2026-09-15T00:00:00.000Z',
+    );
+    expect(dateTimeMinuteSchema.parse('2026-09-15T09:00:00Z').toISOString()).toBe(
+      '2026-09-15T09:00:00.000Z',
+    );
+  });
+  it.each(['2026-09-15T09:00:30+09:00', '2026-09-15T09:00:00.500Z'])(
+    '分未満（%s）は拒否',
+    (input) => {
+      expect(firstCode(dateTimeMinuteSchema, input)).toBe('INVALID_FORMAT');
+    },
+  );
+  it.each(['2026-09-15T09:00', '2026-09-15', 'abc', '2026-13-15T09:00Z'])(
+    'オフセットなし・不正な形式（%s）は拒否',
+    (input) => {
+      expect(firstCode(dateTimeMinuteSchema, input)).toBe('INVALID_FORMAT');
+    },
+  );
+});
+
+describe('isOrdered', () => {
+  it('どちらかが無ければ検査しない。同じ値は許し、逆転は不可', () => {
+    expect(isOrdered('2026-01-01', null)).toBe(true);
+    expect(isOrdered(undefined, '2026-01-01')).toBe(true);
+    expect(isOrdered('2026-01-01', '2026-01-01')).toBe(true);
+    expect(isOrdered('2026-01-02', '2026-01-01')).toBe(false);
+    expect(isOrdered(new Date('2026-01-01T00:00Z'), new Date('2025-12-31T00:00Z'))).toBe(false);
+  });
+});
+
+describe('loginIdSchema', () => {
+  it('小文字に正規化して通す', () => {
+    expect(loginIdSchema.parse(' Taro.Yamada ')).toBe('taro.yamada');
+  });
+  it.each(['ab', '-abc', 'a'.repeat(65), 'taro yamada', '山田太郎'])('%s は拒否', (input) => {
+    expect(firstCode(loginIdSchema, input)).toBe('INVALID_FORMAT');
+  });
+  it('境界：3文字と64文字は通る', () => {
+    expect(loginIdSchema.parse('abc')).toBe('abc');
+    expect(loginIdSchema.parse('a'.repeat(64))).toHaveLength(64);
+  });
+});
+
+describe('displayNameSchema', () => {
+  it('NFKC に正規化する（半角カナ・全角英数・全角空白）', () => {
+    expect(displayNameSchema.parse('ﾔﾏﾀﾞ　Ａ')).toBe('ヤマダ A');
+  });
+  it('匿名化済みの接頭辞は拒否し、51文字は TOO_LONG', () => {
+    expect(firstCode(displayNameSchema, '匿名化済み-0001')).toBe('INVALID_FORMAT');
+    expect(firstCode(displayNameSchema, 'あ'.repeat(51))).toBe('TOO_LONG');
+    expect(displayNameSchema.parse('あ'.repeat(50))).toHaveLength(50);
+  });
+});
+
+describe('uuidSchema・versionSchema', () => {
+  it('UUID の形式を検査する', () => {
+    expect(uuidSchema.parse('0b7e9a4e-2f2c-4b6f-9d0a-6f0f1f1b7a11')).toBeTruthy();
+    expect(firstCode(uuidSchema, 'not-a-uuid')).toBe('INVALID_FORMAT');
+  });
+  it('版番号は 1 以上の整数', () => {
+    expect(versionSchema.parse(1)).toBe(1);
+    expect(firstCode(versionSchema, 0)).toBe('OUT_OF_RANGE');
+    expect(firstCode(versionSchema, 1.5)).toBe('INVALID_TYPE');
+  });
+});
+
+describe('passwordShapeIssues', () => {
+  it('12文字・英字と数字ありは通る', () => {
+    expect(passwordShapeIssues('abcdefgh1234')).toEqual([]);
+  });
+  it('11文字は短すぎ、129文字は長すぎる（境界）', () => {
+    expect(passwordShapeIssues('abcdefghij1')).toContain('PASSWORD_TOO_SHORT');
+    expect(passwordShapeIssues('a1' + 'x'.repeat(127))).toContain('PASSWORD_TOO_LONG');
+    expect(passwordShapeIssues('a1' + 'x'.repeat(126))).toEqual([]);
+  });
+  it('英字だけ・数字だけは拒否', () => {
+    expect(passwordShapeIssues('abcdefghijkl')).toContain('PASSWORD_NEEDS_LETTER_AND_DIGIT');
+    expect(passwordShapeIssues('123456789012')).toContain('PASSWORD_NEEDS_LETTER_AND_DIGIT');
+  });
+  it('ログイン ID と同じは大文字小文字を区別せず拒否', () => {
+    expect(passwordShapeIssues('Taro-Yamada1', 'taro-yamada1')).toContain(
+      'PASSWORD_SAME_AS_LOGIN_ID',
+    );
+  });
+});
+
+describe('pageQuerySchema', () => {
+  const q = pageQuerySchema({ defaultLimit: 100, maxLimit: 1000 });
+  it('既定値と境界', () => {
+    expect(q.parse({})).toEqual({ limit: 100, offset: 0 });
+    expect(q.parse({ limit: '1000', offset: '0' })).toEqual({ limit: 1000, offset: 0 });
+    expect(firstCode(q, { limit: '1001' })).toBe('OUT_OF_RANGE');
+    expect(firstCode(q, { limit: '0' })).toBe('OUT_OF_RANGE');
+    expect(firstCode(q, { offset: '-1' })).toBe('INVALID_FORMAT');
+  });
+  it('未知のキーは UNKNOWN_FIELD', () => {
+    expect(firstCode(q, { foo: '1' })).toBe('UNKNOWN_FIELD');
+  });
+});
+
+describe('レビュー指摘の境界値（RV0-004・008・009）', () => {
+  it.each([
+    '2026-02-30T10:00+09:00',
+    '2026-02-01T24:00Z',
+    '2026-02-01T23:60Z',
+    '2026-13-01T10:00Z',
+    '2026-02-01T10:00+25:00',
+    '2026-02-01T10:00+14:01',
+    '2026-02-01T10:00+09:60',
+    '2023-02-29T10:00Z',
+  ])('暦にない日時・不正なオフセット（%s）は INVALID_FORMAT', (input) => {
+    expect(firstCode(dateTimeMinuteSchema, input)).toBe('INVALID_FORMAT');
+  });
+  it.each(['1800-01-01T00:00Z', '2100-01-01T00:00Z', '1999-12-31T14:59Z'])(
+    '年の範囲外（%s）は OUT_OF_RANGE',
+    (input) => {
+      expect(firstCode(dateTimeMinuteSchema, input)).toBe('OUT_OF_RANGE');
+    },
+  );
+  it('境界：23:59・うるう日・オフセット ±14:00 は通る', () => {
+    expect(dateTimeMinuteSchema.parse('2024-02-29T23:59Z').toISOString()).toBe(
+      '2024-02-29T23:59:00.000Z',
+    );
+    expect(dateTimeMinuteSchema.parse('2026-02-01T10:00+14:00').toISOString()).toBe(
+      '2026-01-31T20:00:00.000Z',
+    );
+    expect(dateTimeMinuteSchema.parse('2026-02-01T10:00-14:00').toISOString()).toBe(
+      '2026-02-02T00:00:00.000Z',
+    );
+  });
+
+  it('工数の整数部の先頭の 0 は正規形にする', () => {
+    expect(hoursSchema.parse('007')).toBe('7.00');
+    expect(hoursSchema.parse('00')).toBe('0.00');
+    expect(hoursSchema.parse('0.5')).toBe('0.50');
+    expect(hoursSchema.parse('010.5')).toBe('10.50');
+  });
+
+  it('パスワードの「英字」は ASCII（かな・漢字だけでは満たさない）。全角英数は NFKC で満たす', () => {
+    expect(passwordShapeIssues('あいうえおかきくけこさ1')).toContain(
+      'PASSWORD_NEEDS_LETTER_AND_DIGIT',
+    );
+    expect(passwordShapeIssues('abcdefghijkl１２')).toEqual([]);
+    expect(passwordShapeIssues('ａｂｃｄｅｆｇｈｉｊｋ１')).toEqual([]);
+  });
+});

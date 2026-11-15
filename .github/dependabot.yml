@@ -1,0 +1,15 @@
+# 依存の更新の提案（ADR-002・ADR-006）。自動でマージしない。提案はレビューのうえ取り込む。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      dev-tooling:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

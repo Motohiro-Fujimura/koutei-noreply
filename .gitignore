@@ -1,0 +1,46 @@
+.env
+.env.*
+!.env.example
+secrets/
+node_modules/
+__pycache__/
+.venv/
+dist/
+build/
+coverage/
+*.log
+.claude/settings.local.json
+
+# 鍵・証明書
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# パッケージレジストリの認証
+.npmrc
+.pypirc
+
+# Terraform
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform/
+
+# Kubernetes
+kubeconfig
+*.kubeconfig
+
+# 追加の秘密情報（再監査で追加）
+*.env
+*.tfvars.json
+*.jks
+*.keystore
+
+# バックアップ（zip と git bundle）はリポジトリに入れない
+backup/
+
+# Prisma Client の生成物（pnpm prisma generate で作る）
+**/src/generated/

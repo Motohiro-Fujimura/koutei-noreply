@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+pnpm-lock.yaml
+docs
+.claude
+**/prisma/migrations
+**/generated
+CLAUDE.md
+*.md
+spikes

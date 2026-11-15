@@ -1,0 +1,120 @@
+/* 試作：設計 7.8.3 の見た目の再現に必要な上書き（色は仮値） */
+.weekend {
+  background: rgba(0, 0, 0, 0.05);
+}
+.wx-bar.overdue,
+.wx-bar.su-overdue {
+  background-image: repeating-linear-gradient(45deg, #c62828 0 6px, #ef9a9a 6px 12px) !important;
+}
+.wx-bar.soon,
+.wx-bar.su-soon {
+  outline: 3px solid #b8860b;
+}
+.wx-bar.done {
+  background: #7a9a8a !important;
+}
+.wx-bar.su,
+.wx-bar.su-overdue,
+.wx-bar.su-soon {
+  background: transparent !important;
+  border: 2px dotted #1565c0;
+  border-right: 0;
+}
+.su-label {
+  position: absolute;
+  left: 100%;
+  margin-left: 14px;
+  white-space: nowrap;
+  color: #1a1a1a;
+}
+.bar-inner {
+  font-size: 12px;
+  color: #fff;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.badge {
+  font-size: 12px;
+}
+.tip {
+  background: #222;
+  color: #fff;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+#gantt-host,
+#gantt-host > .wx-theme,
+#gantt-host .wx-theme,
+#gantt-host .wx-tooltip-area {
+  height: 100%;
+}
+.today-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #1565c0;
+  z-index: 5;
+  pointer-events: none;
+}
+.today-flag {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  background: #1565c0;
+  color: #fff;
+  font-size: 11px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.wx-bar.wx-summary {
+  background: #546e7a;
+  height: 14px !important;
+  margin-top: 8px;
+}
+.wx-bar.done .wx-progress-percent {
+  background: #5f7f6f !important;
+}
+.wx-bar.overdue .wx-progress-percent,
+.wx-bar.su-overdue .wx-progress-percent {
+  background: rgba(120, 0, 0, 0.5) !important;
+}
+/* 開始日未設定：予定終了日の位置に菱形、左へ伸びる点線（約2日分） */
+.wx-bar.su,
+.wx-bar.su-soon,
+.wx-bar.su-overdue {
+  background: none !important;
+  border: 0 !important;
+  border-bottom: 3px dotted #1565c0 !important;
+  border-radius: 0;
+  overflow: visible !important;
+}
+.wx-bar.su .wx-progress-wrapper,
+.wx-bar.su .wx-progress-marker,
+.wx-bar.su-soon .wx-progress-wrapper,
+.wx-bar.su-soon .wx-progress-marker,
+.wx-bar.su-overdue .wx-progress-wrapper,
+.wx-bar.su-overdue .wx-progress-marker {
+  display: none;
+}
+.wx-bar.su::after,
+.wx-bar.su-soon::after,
+.wx-bar.su-overdue::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  transform: rotate(45deg);
+  background: #1565c0;
+}
+.wx-bar.su-overdue::after {
+  background: #c62828;
+}
+.su-label {
+  top: 50%;
+  transform: translateY(-50%);
+}

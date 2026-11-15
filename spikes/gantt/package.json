@@ -1,0 +1,32 @@
+{
+  "name": "spike-gantt",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "ADR-008 ガント部品の試作（使い捨て。製品コードではない）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "measure": "node scripts/measure.mjs",
+    "checks": "node scripts/checks.mjs",
+    "size": "vite build && vite build --config vite.baseline.config.ts && node scripts/size.mjs"
+  },
+  "dependencies": {
+    "@svar-ui/react-gantt": "2.8.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^27",
+    "@testing-library/react": "^16",
+    "playwright-core": "^1",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0"
+  }
+}
