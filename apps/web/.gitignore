@@ -1,0 +1,2 @@
+# 計測用のビルドの出力（pnpm perf:gantt。製品の配信物ではない）
+.perf-dist/

@@ -19,3 +19,23 @@ export function formatDateTime(iso: string): string {
 export function hoursUntil(iso: string, now: number = Date.now()): number {
   return Math.ceil((new Date(iso).getTime() - now) / 3_600_000);
 }
+
+const JST_SECONDS = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+/** `2026/11/17 10:32:08`（日本時間・秒まで。変更履歴） */
+export function formatDateTimeSeconds(iso: string): string {
+  const p = Object.fromEntries(
+    JST_SECONDS.formatToParts(new Date(iso)).map((x) => [x.type, x.value]),
+  );
+  const hour = p['hour'] === '24' ? '00' : p['hour'];
+  return `${p['year']}/${p['month']}/${p['day']} ${hour}:${p['minute']}:${p['second']}`;
+}

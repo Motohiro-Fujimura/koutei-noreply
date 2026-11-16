@@ -1,5 +1,6 @@
 import { MantineProvider } from '@mantine/core';
-import { act, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -8,12 +9,15 @@ import { ApiError } from '../api/problem';
 import { messages } from '../messages';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ErrorDisplay, errorKindFromError } from './ErrorDisplay';
+import { ACTIVE_NOTICES_KEY } from './NoticeBanner';
 
-function wrap(node: ReactNode) {
+function wrap(node: ReactNode, client: QueryClient = new QueryClient()) {
   return render(
-    <MantineProvider env="test">
-      <MemoryRouter>{node}</MemoryRouter>
-    </MantineProvider>,
+    <QueryClientProvider client={client}>
+      <MantineProvider env="test">
+        <MemoryRouter>{node}</MemoryRouter>
+      </MantineProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -70,6 +74,53 @@ describe('SCR-E ErrorDisplay', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('保守中の終了予定（設計 7.17）', () => {
+    const at = (iso: string) => new Date(iso).getTime();
+    const notice = (start: string, end: string) => ({
+      id: 'n1',
+      body: '保守',
+      displayFrom: '2026-11-01T00:00:00+09:00',
+      displayUntil: '2026-12-01T00:00:00+09:00',
+      maintenanceStart: start,
+      maintenanceEnd: end,
+    });
+
+    it('停止予定のお知らせがあるときだけ、終了予定の時刻を示す', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(at('2026-11-20T23:00:00+09:00'));
+        const client = new QueryClient();
+        client.setQueryData(ACTIVE_NOTICES_KEY, {
+          items: [notice('2026-11-20T22:00:00+09:00', '2026-11-21T06:00:00+09:00')],
+        });
+        wrap(<ErrorDisplay kind="maintenance" />, client);
+        expect(
+          screen.getByText(messages.error.maintenance.bodyWithEnd('11/21（土）6:00')),
+        ).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('お知らせがない・停止予定の範囲外なら、終了時刻は示さない', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(at('2026-11-20T12:00:00+09:00'));
+        const client = new QueryClient();
+        client.setQueryData(ACTIVE_NOTICES_KEY, {
+          items: [notice('2026-11-20T22:00:00+09:00', '2026-11-21T06:00:00+09:00')],
+        });
+        wrap(<ErrorDisplay kind="maintenance" />, client);
+        expect(screen.getByText(messages.error.maintenance.body)).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+      cleanup();
+      wrap(<ErrorDisplay kind="maintenance" />);
+      expect(screen.getByText(messages.error.maintenance.body)).toBeInTheDocument();
+    });
   });
 
   it('PC 専用の案内', () => {

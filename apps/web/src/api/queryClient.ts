@@ -1,4 +1,5 @@
-import { QueryClient } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient } from '@tanstack/react-query';
+import { runInBackground } from './client';
 import { POLL_INTERVAL_MS } from '../shared';
 import { isApiError } from './problem';
 
@@ -21,7 +22,36 @@ export const pollingOptions = {
   staleTime: 0,
 } as const;
 
+/**
+ * 焦点・再接続で起きる取り直しを、背景の要求にする（操作に数えない。RV4-001）。
+ * 取り直しは、これらの通知を受けた呼び出しの中で同期的に始まるため、その間だけ印を立てる。
+ */
+export function installBackgroundRefetchHooks(): void {
+  focusManager.setEventListener((handleFocus) => {
+    if (typeof window === 'undefined') return undefined;
+    const onChange = () => runInBackground(() => handleFocus());
+    window.addEventListener('visibilitychange', onChange, false);
+    window.addEventListener('focus', onChange, false);
+    return () => {
+      window.removeEventListener('visibilitychange', onChange);
+      window.removeEventListener('focus', onChange);
+    };
+  });
+  onlineManager.setEventListener((setOnline) => {
+    if (typeof window === 'undefined') return undefined;
+    const online = () => runInBackground(() => setOnline(true));
+    const offline = () => setOnline(false);
+    window.addEventListener('online', online, false);
+    window.addEventListener('offline', offline, false);
+    return () => {
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
+    };
+  });
+}
+
 export function createQueryClient(): QueryClient {
+  installBackgroundRefetchHooks();
   return new QueryClient({
     defaultOptions: {
       queries: {

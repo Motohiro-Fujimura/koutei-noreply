@@ -58,18 +58,25 @@ export const routes: RouteObject[] = [
       {
         element: <SessionLayout allow={['ok']} />,
         children: [
-          { index: true, element: <DashboardPage /> },
           {
-            // SCR-06・07 と、その上の枠として開く SCR-09（設計 7.9.1）
-            element: <TaskViewsLayout list={<TaskListPage />} kanban={<KanbanPage />} />,
+            // SCR-06・07・08 と、その上の枠として開く SCR-09（設計 7.9.1）
+            element: (
+              <TaskViewsLayout
+                list={<TaskListPage />}
+                kanban={<KanbanPage />}
+                gantt={<GanttPage />}
+                dashboard={<DashboardPage />}
+              />
+            ),
             children: [
+              { index: true },
               { path: '/tasks' },
               { path: '/kanban' },
+              { path: '/gantt' },
               { path: '/tasks/new', element: <TaskDetailPage /> },
               { path: '/tasks/:id', element: <TaskDetailPage /> },
             ],
           },
-          { path: '/gantt', element: <GanttPage /> },
           { path: '/projects', element: <ProjectListPage /> },
           { path: '/projects/new', element: <ProjectDetailPage /> },
           { path: '/projects/:id', element: <ProjectDetailPage /> },

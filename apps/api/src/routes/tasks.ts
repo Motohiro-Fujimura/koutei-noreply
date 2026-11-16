@@ -14,7 +14,6 @@ import {
   deleteQuerySchema,
   fieldError,
   fromDateOnly,
-  SETTING_KEYS,
   isUuid,
   kanbanQuerySchema,
   listTasksQuerySchema,
@@ -36,7 +35,6 @@ import { assertActorStillAdmin, assertActorStillWriter } from '../auth/actor.js'
 import { policyFor } from '../auth/permission-policy.js';
 import type { AuthServices } from '../auth/services.js';
 import { readCursor, type AuthContext, type Db } from '../auth/sessions.js';
-import { parseDueSoonValue } from './settings.js';
 import { authOf, deferInput, uuidParam, versionConflictError } from './support.js';
 import {
   CARD_SELECT,
@@ -48,11 +46,14 @@ import {
   type TaskRow,
 } from './task-dto.js';
 import { diffTask, updateHistoryRows, type TaskValues } from './task-history.js';
+import {
+  assertProjectsAccessible,
+  loadInOrder,
+  readDueSoonDays,
+  readSnapshot as readSnapshotOf,
+} from './view-common.js';
 import { placeInColumn, type Anchor } from './task-placement.js';
 import { buildTaskQuery, countTasks, selectKanbanTaskIds, selectTaskIds } from './task-query.js';
-
-/** 一度に Prisma へ渡す ID の数（バインド変数の上限に当たらないように分ける）。 */
-const ID_CHUNK = 2_000;
 
 const taskValuesOf = (row: TaskRow): TaskValues => ({
   name: row.name,
@@ -159,62 +160,7 @@ export function registerTaskRoutes(app: FastifyInstance, s: AuthServices): void 
     return latest === null ? new AppError('NOT_FOUND') : taskConflict(latest);
   }
 
-  async function readDueSoonDays(db: Db): Promise<number> {
-    const row = await db.setting.findUnique({
-      where: { key: SETTING_KEYS.dueSoonDays },
-      select: { value: true },
-    });
-    if (row === null) throw new Error('settings.due_soon_days がありません');
-    return parseDueSoonValue(row.value);
-  }
-
-  /** ID の列の順に読む（バインド変数の上限を避けて分けて読む）。`fetch` は、渡した ID のタスクを返す。 */
-  async function loadInOrder<R extends { id: string }>(
-    ids: readonly string[],
-    fetch: (chunk: string[]) => Promise<R[]>,
-  ): Promise<R[]> {
-    const byId = new Map<string, R>();
-    for (let i = 0; i < ids.length; i += ID_CHUNK) {
-      for (const r of await fetch(ids.slice(i, i + ID_CHUNK))) byId.set(r.id, r);
-    }
-    return ids.flatMap((id) => {
-      const r = byId.get(id);
-      return r === undefined ? [] : [r];
-    });
-  }
-
-  /**
-   * 一覧・かんばんの読み取りを、同じ時点の読み取り専用トランザクション（REPEATABLE READ）で行う（RV3-019）。
-   * 件数と行、状態と ID が食い違わない。書き込みの直列化のロックは取らない（読み取りは書き込みを止めない）。
-   */
-  function readSnapshot<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
-    return prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        return fn(tx);
-      },
-      { isolationLevel: 'RepeatableRead', timeout: 30_000, maxWait: 5_000 },
-    );
-  }
-
-  /** 絞り込みの `projectId`：1つでも参照できなければ 404（API 4.5）。 */
-  async function assertProjectsAccessible(
-    db: Db,
-    auth: AuthContext,
-    ids: readonly string[] | undefined,
-  ): Promise<void> {
-    if (ids === undefined || ids.length === 0) return;
-    const unique = [...new Set(ids)];
-    const found = await db.project.count({
-      where: {
-        id: { in: unique },
-        ...(auth.user.role === 'admin'
-          ? {}
-          : { members: { some: { userId: auth.user.id, deletedAt: null } } }),
-      },
-    });
-    if (found !== unique.length) throw new AppError('NOT_FOUND');
-  }
+  const readSnapshot = <T>(fn: (tx: Db) => Promise<T>): Promise<T> => readSnapshotOf(prisma, fn);
 
   /**
    * 参照先の検査（API 2.6.1）：状態は有効なもの、工程は同じプロジェクトの有効なもの、担当者は有効な利用者で

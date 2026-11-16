@@ -298,6 +298,8 @@ model Task {
   updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
   version           Int       @default(1)
   changeNo          BigInt    @default(0) @map("change_no")
+  // 登録順（No.）。GENERATED ALWAYS AS IDENTITY（0007 手書き）。一覧・ガント・CSV の並びはこの昇順（RV4-005）。
+  seq               BigInt    @unique(map: "uq_tasks_seq") @default(autoincrement())
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
   deletedById       String?   @map("deleted_by") @db.Uuid
 

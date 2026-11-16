@@ -151,7 +151,12 @@ export function registerAuthGuard(app: FastifyInstance, services: AuthServices):
     }
 
     // 5. 「操作」に数える
-    const activity = policy.activity ?? 'throttled';
+    // 画面の自動の取り直し（20秒のポーリングが起こす再取得など）は、GET に `X-Background-Refresh: 1` を付けて
+    // 「操作」に数えない（RV4-001。数えると無操作60分の失効が働かない。NFR-009）。GET 以外では印を無視する
+    // （変更を起こす要求を操作に数えない抜け道にしない）。明示の `always`（#3）は印があっても数える。
+    const background = req.method === 'GET' && req.headers['x-background-refresh'] === '1';
+    const declared = policy.activity ?? 'throttled';
+    const activity = background && declared === 'throttled' ? 'none' : declared;
     let session = loaded.session;
     if (activity !== 'none') {
       session = { ...session, lastActivityAt: await touchSession(prisma, session, now, activity) };

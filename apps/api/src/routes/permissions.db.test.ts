@@ -3,6 +3,8 @@
  * 表の1行ごとに、管理者・担当者・閲覧者・未ログイン・制限状態・CSRF なし・再認証で、実際のアプリが表のとおり
  * 応じることを確かめる。表に API を足すと、この試験に自動で加わる（ルートの宣言が表とずれていれば失敗する）。
  * インクリメント3で、インクリメント1の #1〜#7・#9〜#18・#64 も表に移し、同じ試験の対象にした（RV2-005(c)）。
+ * インクリメント4で #39・#40・#42・#43・#57 を加えた（#57 は `?since=0` を付けて呼ぶ。操作に数えない `activity: none` は
+ * sync.db.test.ts で確かめる）。
  *
  *  - ×（deny）          ：403 FORBIDDEN（対象が存在するかにかかわらず同じ）
  *  - ○（allow）         ：403 にならない（何も変更しない要求を送る）
@@ -108,7 +110,9 @@ function resolve(entry: PermissionEntry, existing: boolean): string {
             : p.startsWith('/settings/categories')
               ? 'categoryId'
               : 'noticeId';
-  return p.replace('{id}', target(idKind)).replace('{userId}', NO_SUCH);
+  const path = p.replace('{id}', target(idKind)).replace('{userId}', NO_SUCH);
+  // #57 GET /sync は since が必須（クエリ）。ほかの GET は空のクエリで通る。
+  return entry.id === 57 ? `${path}?since=0` : path;
 }
 
 /** 拒否・未認証などを確かめる要求の本文（空。何も変更しない）。 */
@@ -336,9 +340,9 @@ describe('SEC-072：登録した全ルートの宣言は、権限表（policyFor
     expect(LEGACY_ROUTE_POLICIES.size).toBe(0);
   });
 
-  it('権限表に載せた番号は、API 一覧（66本）のうち実装済みの分。未実装の番号（#39・#40・#42・#43・#57〜#63）は載せていない', () => {
+  it('権限表に載せた番号は、API 一覧（66本）のうち実装済みの分。未実装の番号（#58〜#63）は載せていない', () => {
     const have: number[] = PERMISSIONS.map((e) => e.id).sort((a, b) => a - b);
     const missing = Array.from({ length: 66 }, (_, i) => i + 1).filter((n) => !have.includes(n));
-    expect(missing).toEqual([39, 40, 42, 43, 57, 58, 59, 60, 61, 62, 63]);
+    expect(missing).toEqual([58, 59, 60, 61, 62, 63]);
   });
 });

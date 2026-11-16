@@ -14,7 +14,38 @@ export interface RequestOptions {
   body?: unknown;
   query?: Record<string, QueryValue | readonly QueryValue[]>;
   signal?: AbortSignal | undefined;
+  /**
+   * 背景の取り直し（変更確認・焦点の戻り・再接続・お知らせの定期の取得）。ヘッダー `X-Background-Refresh: 1` を付け、
+   * 画面も「最後の操作の時刻」を進めない（無操作60分の失効を延ばさない。NFR-009・RV4-001）。GET だけに付ける。
+   */
+  background?: boolean;
 }
+
+let backgroundDepth = 0;
+
+/**
+ * 背景と判断した取り直しの signal（RV4-020）。TanStack は、1回の取り直しの全ページ・全再試行に同じ signal を渡すため、
+ * 同じ signal の要求は、あとから（await のあとで）始まっても背景として扱う。
+ */
+const backgroundSignals = new WeakSet<AbortSignal>();
+
+/**
+ * この関数の中で（同期的に）始まる GET を、背景の取り直しにする。`invalidateQueries` などは、取り直しの要求を
+ * 呼び出しの中で同期的に始めるため、その間だけ印を立てれば足りる（再試行・あとから始まる要求には付かない）。
+ */
+export function runInBackground<T>(fn: () => T): T {
+  backgroundDepth += 1;
+  try {
+    return fn();
+  } finally {
+    backgroundDepth -= 1;
+  }
+}
+
+/** いま背景の取り直しの中か（試験・診断用） */
+export const isInBackground = (): boolean => backgroundDepth > 0;
+
+export const BACKGROUND_HEADER = 'X-Background-Refresh';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
@@ -67,9 +98,10 @@ function buildUrl(
   return qs ? `${url}?${qs}` : url;
 }
 
-async function send(path: string, options: RequestOptions): Promise<Response> {
+async function send(path: string, options: RequestOptions, background: boolean): Promise<Response> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json, application/problem+json' };
+  if (background && SAFE_METHODS.has(method)) headers[BACKGROUND_HEADER] = '1';
   let body: BodyInit | undefined;
 
   if (options.body instanceof FormData) {
@@ -166,9 +198,17 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const res = await send(path, options);
+  // 呼び出しの時点（同期）で決める。あとから非同期に始まる再送には元の判断を引き継ぎ、同じ signal の要求
+  // （無限の取得の2ページ目以降・再試行）も背景にする（RV4-020）
+  const background =
+    SAFE_METHODS.has(options.method ?? 'GET') &&
+    ((options.background ?? false) ||
+      backgroundDepth > 0 ||
+      (options.signal !== undefined && backgroundSignals.has(options.signal)));
+  if (background && options.signal) backgroundSignals.add(options.signal);
+  const res = await send(path, options, background);
   if (res.ok) {
-    noteServerActivity(path);
+    if (!background) noteServerActivity(path);
     return readBody<T>(res);
   }
 
@@ -182,9 +222,9 @@ export async function apiFetch<T = unknown>(
       // セッション切れ（401）なら、元の要求の失敗として未認証の処理を通す（RV0-020）
       throw sessionError instanceof ApiError ? handleFailure(sessionError, path) : sessionError;
     }
-    const retry = await send(path, options);
+    const retry = await send(path, options, background);
     if (retry.ok) {
-      noteServerActivity(path);
+      if (!background) noteServerActivity(path);
       return readBody<T>(retry);
     }
     throw handleFailure(await parseErrorResponse(retry), path);

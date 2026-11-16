@@ -160,7 +160,7 @@ const booleanQuery = z
   .transform((v) => v === 'true');
 
 /** 繰り返せるクエリ（1つなら文字列、複数なら配列で届く）。 */
-function repeatable<T extends z.ZodType>(item: T, max: number) {
+export function repeatableQuery<T extends z.ZodType>(item: T, max: number) {
   return z.preprocess(
     (v) => (v === undefined || Array.isArray(v) ? v : [v]),
     z.array(item, { error: typeError }).max(max, { error: 'TOO_LONG' }),
@@ -187,11 +187,11 @@ const assigneeFilterItem = z.union([
 ]);
 
 /** 絞り込み（4つの API が同じ定義を使う。REQ-047）。すべて AND。担当者は複数（OR）・未設定を指定できる。 */
-const taskFilterShape = {
-  projectId: repeatable(uuidSchema, TASK_FILTER_MAX_PROJECTS).optional(),
+export const taskFilterShape = {
+  projectId: repeatableQuery(uuidSchema, TASK_FILTER_MAX_PROJECTS).optional(),
   includeArchived: booleanQuery.optional().default(false),
-  plannedAssigneeId: repeatable(assigneeFilterItem, TASK_FILTER_MAX_PROJECTS).optional(),
-  actualAssigneeId: repeatable(assigneeFilterItem, TASK_FILTER_MAX_PROJECTS).optional(),
+  plannedAssigneeId: repeatableQuery(assigneeFilterItem, TASK_FILTER_MAX_PROJECTS).optional(),
+  actualAssigneeId: repeatableQuery(assigneeFilterItem, TASK_FILTER_MAX_PROJECTS).optional(),
   mine: booleanQuery.optional().default(false),
   due: z.enum(['overdue', 'soon'], { error: 'INVALID_FORMAT' }).optional(),
   plannedEndFrom: dateOnlySchema.optional(),
@@ -201,7 +201,7 @@ const taskFilterShape = {
 /** #33 GET /tasks のクエリ。 */
 export const listTasksQuerySchema = z.strictObject({
   ...taskFilterShape,
-  statusId: repeatable(uuidSchema, 10).optional(),
+  statusId: repeatableQuery(uuidSchema, 10).optional(),
   sort: taskSortSchema.optional(),
   ...pageQuerySchemaParts({ defaultLimit: TASK_LIST_LIMIT.default, maxLimit: TASK_LIST_LIMIT.max }),
 });

@@ -18,8 +18,8 @@ describe('権限表（API 2.8）', () => {
 
   it('管理者だけの API：作成・編集・削除・メンバー・設定の変更・お知らせの管理（API 2.8）', () => {
     const adminOnly = [
-      5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 26, 27, 29, 30, 31, 32, 38, 45,
-      46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 64, 65, 66,
+      5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 26, 27, 29, 30, 31, 32, 38, 40,
+      45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 64, 65, 66,
     ];
     for (const id of adminOnly) {
       expect(accessOf(id as 20, 'member'), `#${id}`).toBe('deny');
@@ -43,7 +43,7 @@ describe('権限表（API 2.8）', () => {
   });
 
   it('タスク：参照は ○(M)、登録・編集・移動は担当者が ○(M)・閲覧者が ×、削除は管理者だけ（API 2.8）', () => {
-    for (const id of [33, 35, 41] as const) {
+    for (const id of [33, 35, 41, 39, 42, 43, 57] as const) {
       expect(permissionOf(id)).toMatchObject({
         admin: 'allow',
         member: 'member',
@@ -57,12 +57,16 @@ describe('権限表（API 2.8）', () => {
     expect(allowedRoles(38)).toEqual(['admin']);
   });
 
-  it('全66本のうち、この増分までに実装した番号が全部ある（#1〜#8 と #9〜#38 の全部、#41・#44〜#56・#64〜#66）', () => {
+  it('全66本のうち、この増分までに実装した番号が全部ある（#1〜#57 の全部、#64〜#66）', () => {
     const have = new Set(PERMISSIONS.map((p) => p.id));
     const expected = [
       ...Array.from({ length: 38 }, (_, i) => i + 1),
+      39,
+      40,
       41,
-      ...Array.from({ length: 13 }, (_, i) => i + 44),
+      42,
+      43,
+      ...Array.from({ length: 14 }, (_, i) => i + 44),
       64,
       65,
       66,
@@ -80,6 +84,7 @@ describe('権限表（API 2.8）', () => {
     expect(permissionOf(5)).toMatchObject({ states: ['mfa_verification_required'] });
     expect(permissionOf(4)).toMatchObject({ states: ['password_change_required', 'ok'] });
     expect(permissionOf(3)).toMatchObject({ activity: 'always' });
+    expect(permissionOf(57)).toMatchObject({ activity: 'none' }); // ポーリングは無操作の判定を延ばさない
     expect(permissionOf(2)).toMatchObject({ activity: 'none' });
     // 再認証：#15〜#17 はガードが要求、#10・#12〜#14 は内容・対象で決まる（ハンドラ）
     for (const id of [15, 16, 17] as const) expect(permissionOf(id).reauth).toBe(true);

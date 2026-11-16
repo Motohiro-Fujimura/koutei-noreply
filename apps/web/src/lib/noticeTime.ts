@@ -25,7 +25,37 @@ export function formatMaintenancePoint(iso: string): string {
   return `${p['month']}/${p['day']}（${p['weekday']}）${hour}:${p['minute']}`;
 }
 
-/** `11/20（金）22:00〜11/21（土）6:00` */
+/**
+ * 保守中の画面（SCR-E。7.17）の「終了予定」。今日の日付と同じ日なら「6:00」、別の日なら「11/21（土）6:00」（日本時間）。
+ */
+export function formatMaintenanceEnd(endIso: string, now: number = Date.now()): string {
+  const day = (ms: number) => formatMonthDay(new Date(ms).toISOString());
+  return day(new Date(endIso).getTime()) === day(now)
+    ? formatMaintenancePoint(endIso).replace(/^[^（]*（[^）]*）/, '')
+    : formatMaintenancePoint(endIso);
+}
+
+/**
+ * 今の保守の終了予定時刻を、お知らせ（停止予定つき）から選ぶ。停止予定の範囲に今が入っているもの、なければ
+ * これから始まるもの（開始が近い順）は選ばない（保守中でないのに終了時刻を示さない）。なければ null。
+ */
+export function currentMaintenanceEnd(
+  notices: readonly { maintenanceStart: string | null; maintenanceEnd: string | null }[],
+  now: number = Date.now(),
+): string | null {
+  const ends = notices
+    .filter((n) => n.maintenanceStart && n.maintenanceEnd)
+    .filter(
+      (n) =>
+        new Date(n.maintenanceStart as string).getTime() <= now &&
+        now < new Date(n.maintenanceEnd as string).getTime(),
+    )
+    .map((n) => n.maintenanceEnd as string)
+    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+  return ends[0] ?? null;
+}
+
+/** 「11/20（金）22:00〜11/21（土）6:00」 */
 export function formatMaintenanceRange(startIso: string, endIso: string): string {
   return `${formatMaintenancePoint(startIso)}〜${formatMaintenancePoint(endIso)}`;
 }

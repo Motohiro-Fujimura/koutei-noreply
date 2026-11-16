@@ -135,6 +135,14 @@ export const PERMISSIONS = [
   { id: 37, method: 'POST', path: '/tasks/{id}/move', ...WRITER },
   { id: 38, method: 'DELETE', path: '/tasks/{id}', ...ADMIN },
   { id: 41, method: 'GET', path: '/views/kanban', ...SCOPED },
+  // ---- ガント・ダッシュボード・変更履歴・変更確認（DES-058・060・061。インクリメント4） ----
+  // #39 は削除済みのタスクを 404 にする（削除済みを含む履歴は #40 で、管理者だけが見る）。
+  { id: 39, method: 'GET', path: '/tasks/{id}/history', ...SCOPED },
+  { id: 40, method: 'GET', path: '/projects/{id}/history', ...ADMIN },
+  { id: 42, method: 'GET', path: '/views/gantt', ...SCOPED },
+  { id: 43, method: 'GET', path: '/views/dashboard', ...SCOPED },
+  // 20秒ごとのポーリング。無操作60分の判定を延ばさない（NFR-009、ADR-003）。
+  { id: 57, method: 'GET', path: '/sync', ...SCOPED, activity: 'none' },
   // ---- 設定・お知らせ（DES-059。インクリメント2） ----
   { id: 44, method: 'GET', path: '/settings', ...ALL },
   { id: 45, method: 'POST', path: '/settings/statuses', ...ADMIN },

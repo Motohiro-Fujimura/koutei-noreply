@@ -681,3 +681,168 @@ body {
     background: var(--c-surface);
   }
 }
+
+/* 最新の取得状況（設計 5.3） */
+.sync-indicator {
+  margin-left: auto;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-dim);
+  white-space: nowrap;
+}
+.sync-dot {
+  color: var(--c-good);
+  margin-right: var(--sp-1);
+}
+.sync-dot[data-failing] {
+  color: var(--c-warn);
+}
+.sync-band {
+  padding: var(--sp-2) var(--page-gutter);
+  background: var(--c-warn-soft);
+  color: var(--c-ink);
+  border-bottom: 1px solid var(--c-warn);
+  font-size: var(--fs-sm);
+}
+/* 他の利用者の変更の強調（約2秒。色だけでなく太い枠線） */
+.row-changed,
+.card-changed {
+  outline: 3px solid var(--c-info);
+  outline-offset: -3px;
+}
+.row-gone {
+  opacity: 0.75;
+  background: var(--c-surface-2);
+}
+.row-gone-mark {
+  display: inline-block;
+  margin-left: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 1px dashed var(--c-line-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+/* SCR-08 ガント（設計 7.8） */
+.gantt-scale {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.gantt-scale legend {
+  float: left;
+  margin-right: var(--sp-2);
+  padding: 0;
+  font-size: var(--fs-sm);
+}
+.gantt-undated {
+  margin-top: var(--sp-3);
+}
+.gantt-undated summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.gantt-undated-scroll {
+  max-height: 240px;
+  overflow: auto;
+}
+.gantt-sheet {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0;
+}
+.gantt-sheet dt {
+  color: var(--c-ink-dim);
+}
+.gantt-sheet dd {
+  margin: 0;
+}
+
+/* SCR-05 ダッシュボード（設計 7.5） */
+.dash-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr 2fr;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+.dash-tile,
+.dash-panel {
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+}
+.dash-tile h2,
+.dash-panel h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 800;
+}
+.dash-tile-overdue {
+  border: 2px solid var(--c-danger);
+}
+.dash-tile-soon {
+  border: 2px solid var(--c-warn);
+}
+.dash-count {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-2xl);
+  font-weight: 800;
+}
+.dash-tile-overdue .dash-count {
+  color: var(--c-danger);
+}
+.dash-zero .dash-count {
+  color: var(--c-ink-dim);
+}
+.dash-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+}
+.dash-main {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: var(--sp-4);
+}
+.dash-due-scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+.dash-project {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.dash-overdue-mark {
+  color: var(--c-danger);
+  font-weight: 700;
+}
+@media (max-width: 767px) {
+  .dash-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .dash-status {
+    grid-column: 1 / -1;
+  }
+  .dash-main {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* セキュリティのお知らせ（DES-127）：注意の色の帯。閉じるボタンなし */
+.dash-security {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-warn-soft);
+  border: 1px solid var(--c-warn);
+  border-radius: var(--r-md);
+}
+.dash-security h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 800;
+}

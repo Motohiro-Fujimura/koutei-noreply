@@ -17,7 +17,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Button, Group, Menu, Modal, Progress, Skeleton, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch, apiPath } from '../api/client';
 import { isApiError, type ApiError } from '../api/problem';
 import { useSession } from '../api/session';
@@ -55,6 +55,10 @@ import type { KanbanCard, KanbanColumn, KanbanResponse } from '../features/tasks
 import { useTaskFilters } from '../features/tasks/useTaskFilters';
 import { useOpenTask, useViewParams } from '../features/tasks/viewContext';
 import { useIsPhone } from '../hooks/useIsPhone';
+import { reflectViews } from '../features/sync/applySync';
+import { isOwnWrite, recordOwnWrite } from '../features/sync/ownWrites';
+import { useChangeHighlight } from '../features/sync/useChangeHighlight';
+import { useSyncPoll } from '../features/sync/useSyncPoll';
 import { describeApiError } from '../lib/apiMessage';
 import { stateColor } from '../lib/stateColor';
 import { messages } from '../messages';
@@ -118,6 +122,42 @@ export function KanbanPage() {
   const [conflict, setConflict] = useState<{ error: ApiError; operation: string } | null>(null);
   const [picker, setPicker] = useState<KanbanCard | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const highlight = useChangeHighlight();
+  const cardsRef = useRef<readonly string[]>([]);
+  useEffect(() => {
+    cardsRef.current = columns.flatMap((c) => c.cards.map((x) => x.id));
+  });
+
+  // 変更確認（20秒。設計 5.3）：ドラッグ中・移動の保存中は他の人の変更の反映を保留し、終わったあとに反映する（7.7.5）
+  useSyncPoll({
+    cursor: query.data?.cursor,
+    projectIds: filters.projects,
+    hold: activeId !== null || busyIds.size > 0,
+    reflect: async (changes) => {
+      const before = new Set(cardsRef.current);
+      await reflectViews(queryClient);
+      const versions = new Map(
+        (queryClient.getQueryData<KanbanResponse>(key)?.columns ?? []).flatMap((c) =>
+          c.cards.map((x) => [x.id, x.version] as const),
+        ),
+      );
+      const after = new Set(versions.keys());
+      // 自分の書き込みの結果は強調・件数に数えない（RV4-002・003）
+      const touched = [
+        ...changes.taskIds.filter(
+          (id) => after.has(id) && !isOwnWrite(id, versions.get(id) ?? null),
+        ),
+        ...changes.deletedTaskIds.filter(
+          (id) => before.has(id) && !after.has(id) && !isOwnWrite(id, null),
+        ),
+      ];
+      highlight.mark(
+        touched.filter((id) => after.has(id)),
+        changes.wholesale ? 0 : touched.length,
+        messages.sync.reflected,
+      );
+    },
+  });
 
   const shown = preview ?? columns;
   const canMove = (card: KanbanCard) => writableRole && !isArchivedProject(card.project);
@@ -148,6 +188,7 @@ export function KanbanPage() {
           body: { version: original.version, statusId: target.status.id, ...neighbors },
         },
       );
+      recordOwnWrite(cardId, saved.version);
       queryClient.setQueryData<KanbanResponse>(key, (prev) =>
         prev
           ? {
@@ -383,6 +424,9 @@ export function KanbanPage() {
       <Text role="status" aria-live="polite" mb="xs">
         {m.counts(shownTotal, allTotal)}
       </Text>
+      <div className="visually-hidden" role="status" aria-live="polite">
+        {highlight.announcement}
+      </div>
       {shownTotal === 0 ? (
         <Text mt="md" role="status">
           {own ? m.emptyFiltered : m.empty}
@@ -476,9 +520,12 @@ export function KanbanPage() {
                         draggable={dragEnabled && movable}
                         focusable={dragEnabled && canMove(card)}
                         color={color}
-                        className={
-                          due ? (due.kind === 'overdue' ? 'card-overdue' : 'card-soon') : ''
-                        }
+                        className={[
+                          due ? (due.kind === 'overdue' ? 'card-overdue' : 'card-soon') : '',
+                          highlight.ids.has(card.id) ? 'card-changed' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                         ariaLabel={m.cardLabel(card.name, col.status.name, card.project.name)}
                       >
                         <CardBody card={card} color={color} today={today} due={due} />

@@ -1,10 +1,14 @@
 import { Anchor, Button, Group, Text } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { isApiError } from '../api/problem';
 import { MAINTENANCE_RECONNECT_MS } from '../config';
+import { currentMaintenanceEnd, formatMaintenanceEnd } from '../lib/noticeTime';
 import { messages } from '../messages';
+import { ACTIVE_NOTICES_KEY } from './NoticeBanner';
 import { PageHeading } from './PageHeading';
+import type { ActiveNotice } from '../shared';
 
 /** SCR-E の種類（詳細設計 画面 7.17） */
 export type ErrorKind =
@@ -49,6 +53,25 @@ function CopyRequestId({ requestId }: { requestId: string }) {
 }
 
 /**
+ * 保守中の本文。停止予定（お知らせ）の範囲に今が入っているときだけ、終了予定の時刻を示す（設計 7.17）。
+ * お知らせは帯が取得したキャッシュを読むだけで、ここからは取りに行かない（保守中は API が応答しないため）。
+ */
+function MaintenanceBody() {
+  const { data } = useQuery<{ items: ActiveNotice[] }>({
+    queryKey: ACTIVE_NOTICES_KEY,
+    enabled: false,
+  });
+  const end = currentMaintenanceEnd(data?.items ?? []);
+  return (
+    <>
+      {end
+        ? messages.error.maintenance.bodyWithEnd(formatMaintenanceEnd(end))
+        : messages.error.maintenance.body}
+    </>
+  );
+}
+
+/**
  * SCR-E 共通：エラー表示。権限なし・見つからない・保守中・想定外・通信失敗・PC 専用の案内を出す。
  * 利用者には内部の情報を出さない（NFR-013）。文言はすべて React のテキストとして描画する。
  */
@@ -65,7 +88,7 @@ export function ErrorDisplay({ kind, requestId, onReconnect }: ErrorDisplayProps
   return (
     <section className="error-display" data-kind={kind}>
       <PageHeading title={text.title} />
-      <p>{text.body}</p>
+      <p>{kind === 'maintenance' ? <MaintenanceBody /> : text.body}</p>
 
       {kind === 'server' && requestId ? <CopyRequestId requestId={requestId} /> : null}
       {kind === 'maintenance' ? <p>{messages.error.reconnectAuto}</p> : null}

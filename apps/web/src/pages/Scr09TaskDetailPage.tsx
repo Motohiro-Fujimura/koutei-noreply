@@ -1,4 +1,4 @@
-import { Button, Drawer, Group, Skeleton } from '@mantine/core';
+import { Button, Drawer, Group, Skeleton, Tabs } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -7,13 +7,14 @@ import { useSession } from '../api/session';
 import { ErrorDisplay } from '../components/ErrorDisplay';
 import { LoadErrorCard } from '../components/LoadErrorCard';
 import { PageHeading } from '../components/PageHeading';
+import { HistoryList, historyTotal, useTaskHistory } from '../features/history/HistoryList';
 import { fetchTask, projectsQuery, taskKey } from '../features/tasks/api';
 import { isArchivedProject, useStatuses } from '../features/tasks/parts';
 import { canDeleteTasks, canWriteTasks } from '../features/tasks/taskAccess';
 import { TaskForm } from '../features/tasks/TaskForm';
 import { emptyTaskValues, toTaskValues } from '../features/tasks/taskValues';
 import type { Task } from '../features/tasks/types';
-import type { DetailState } from '../features/tasks/viewContext';
+import { viewPath, type DetailState } from '../features/tasks/viewContext';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { messages } from '../messages';
 import { isUuid } from '../shared';
@@ -23,7 +24,7 @@ const t = messages.tasks.detail;
 /**
  * SCR-09 タスク詳細・登録・編集（DES-009・DES-019・DES-125）。
  * PC で一覧・かんばんから開いたときは右の枠（幅 560px。外側のクリックでは閉じない）、
- * スマートフォン・URL の直接指定は全画面（設計 7.9.1）。変更履歴タブは #39 が入るインクリメント4で足す（実装メモ W3-6）。
+ * スマートフォン・URL の直接指定は全画面（設計 7.9.1）。編集では「内容」「変更履歴」のタブ（7.9.5。#39）。他の人が更新・削除したときは枠の上部に知らせる（5.3。`GET /sync` の取り直し）。
  */
 export function TaskDetailPage() {
   const { id } = useParams();
@@ -35,7 +36,7 @@ export function TaskDetailPage() {
   const [search] = useSearchParams();
   const asDrawer = !phone && state?.background !== undefined;
 
-  const closeTo = `/${state?.background === 'kanban' ? 'kanban' : 'tasks'}${
+  const closeTo = `${viewPath(state?.background ?? 'tasks')}${
     state?.returnSearch ? `?${state.returnSearch}` : ''
   }`;
 
@@ -120,6 +121,7 @@ function DetailBody({
   const { statuses, query: settings } = useStatuses();
   // プロジェクトの一覧は登録（選択肢）のときだけ使う。アーカイブ中かは、タスクの `project.isArchived` で判定する（RV3-018）
   const projects = useQuery({ ...projectsQuery, enabled: id === undefined });
+  const history = useTaskHistory(id);
   const task = useQuery({
     queryKey: taskKey(id ?? ''),
     queryFn: ({ signal }) => fetchTask(id ?? '', signal),
@@ -131,7 +133,8 @@ function DetailBody({
   const [frozen, setFrozen] = useState<Task | undefined>(undefined);
   if (task.data && !frozen) setFrozen(task.data);
 
-  if (id !== undefined && isApiError(task.error) && task.error.status === 404) {
+  const remoteGone = id !== undefined && isApiError(task.error) && task.error.status === 404;
+  if (remoteGone && !frozen) {
     return <ErrorDisplay kind="notFound" />;
   }
   const failure =
@@ -172,7 +175,7 @@ function DetailBody({
           ? (wantProject ?? '')
           : '',
       });
-  return (
+  const form = (
     <TaskForm
       key={frozen?.id ?? 'new'}
       task={frozen}
@@ -183,6 +186,22 @@ function DetailBody({
       archived={frozen ? isArchivedProject(frozen.project) : false}
       onClose={onClose}
       registerRequestClose={register}
+      remoteLatest={task.data}
+      remoteGone={remoteGone}
     />
+  );
+  if (id === undefined) return form;
+  // 編集：「内容」と「変更履歴」のタブ。内容は畳んでも作り直さない（入力を消さない）
+  return (
+    <Tabs defaultValue="detail" keepMounted>
+      <Tabs.List aria-label={messages.history.tabsLabel} mb="sm">
+        <Tabs.Tab value="detail">{messages.history.tabDetail}</Tabs.Tab>
+        <Tabs.Tab value="history">{messages.history.tabHistory(historyTotal(history))}</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="detail">{form}</Tabs.Panel>
+      <Tabs.Panel value="history">
+        <HistoryList query={history} />
+      </Tabs.Panel>
+    </Tabs>
   );
 }

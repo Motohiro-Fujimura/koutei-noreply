@@ -10,8 +10,14 @@ export interface ViewParamsValue {
   params: URLSearchParams;
   setParams: (next: URLSearchParams) => void;
   /** 背景の画面（詳細が開いているとき）。開いていなければ現在の画面 */
-  view: 'tasks' | 'kanban';
+  view: ViewName;
 }
+
+/** 詳細（SCR-09）の背景になる画面 */
+export type ViewName = 'tasks' | 'kanban' | 'gantt' | 'dashboard';
+
+/** 画面の URL の道筋（ダッシュボードは /） */
+export const viewPath = (view: ViewName): string => (view === 'dashboard' ? '/' : `/${view}`);
 
 export const ViewParamsContext = createContext<ViewParamsValue | null>(null);
 
@@ -22,7 +28,7 @@ export function useViewParams(): ViewParamsValue {
 }
 
 export interface DetailState {
-  background?: 'tasks' | 'kanban';
+  background?: ViewName;
   returnSearch?: string;
 }
 
@@ -41,6 +47,6 @@ export function useOpenTask() {
       const qs = q.toString();
       void navigate(`/tasks/new${qs ? `?${qs}` : ''}`, { state });
     },
-    returnTo: `/${view === 'kanban' ? 'kanban' : 'tasks'}${search ? `?${search}` : ''}`,
+    returnTo: `${viewPath(view)}${search ? `?${search}` : ''}`,
   };
 }

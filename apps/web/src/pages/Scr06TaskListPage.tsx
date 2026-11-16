@@ -17,7 +17,7 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, apiPath } from '../api/client';
 import { isApiError, type ApiError } from '../api/problem';
 import { useSession } from '../api/session';
@@ -58,6 +58,11 @@ import { useOpenTask, useViewParams } from '../features/tasks/viewContext';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { describeApiError } from '../lib/apiMessage';
 import { formatDateTime } from '../lib/datetime';
+import { reflectViews } from '../features/sync/applySync';
+import { isOwnWrite, recordOwnWrite } from '../features/sync/ownWrites';
+import { findGone, mergeGone, type GoneRow } from '../features/sync/stickyRows';
+import { useChangeHighlight } from '../features/sync/useChangeHighlight';
+import { useSyncPoll } from '../features/sync/useSyncPoll';
 import { messages } from '../messages';
 import type { SettingStatus } from '../shared';
 
@@ -150,10 +155,62 @@ export function TaskListPage() {
   });
 
   const pages = query.data?.pages ?? [];
-  const seen = new Set<string>();
-  const items: TaskListItem[] = pages
-    .flatMap((p) => p.items)
-    .filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+  const loaded = useMemo(() => {
+    const seen = new Set<string>();
+    return (query.data?.pages ?? [])
+      .flatMap((p) => p.items)
+      .filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+  }, [query.data]);
+
+  // 他の利用者の変更で条件から外れた行は、利用者が操作するまで残して印を付ける（設計 7.6.5）。条件・並べ替えが変わったら消す
+  const keyText = JSON.stringify(key);
+  const [goneState, setGoneState] = useState<{ forKey: string; rows: GoneRow<TaskListItem>[] }>({
+    forKey: '',
+    rows: [],
+  });
+  const goneRows = useMemo(
+    () => (goneState.forKey === keyText ? goneState.rows : []),
+    [goneState, keyText],
+  );
+  const merged = useMemo(() => mergeGone(loaded, goneRows), [loaded, goneRows]);
+  const items = merged.items;
+  const goneReasons = merged.reasons;
+  const itemsRef = useRef<TaskListItem[]>([]);
+  const goneRef = useRef<GoneRow<TaskListItem>[]>([]);
+  useEffect(() => {
+    itemsRef.current = items;
+    goneRef.current = goneRows;
+  });
+  const highlight = useChangeHighlight();
+
+  // 変更確認（20秒。設計 5.3）：変わった行を強調し、条件から外れた行は残して印を付ける
+  useSyncPoll({
+    cursor: query.data?.pages[0]?.cursor,
+    projectIds: filters.projects,
+    reflect: async (changes) => {
+      const prev = itemsRef.current;
+      await reflectViews(queryClient);
+      const data = queryClient.getQueryData<ListData>(key);
+      const seenIds = new Set<string>();
+      const next = (data?.pages ?? [])
+        .flatMap((pg) => pg.items)
+        .filter((i) => (seenIds.has(i.id) ? false : (seenIds.add(i.id), true)));
+      const gone = changes.wholesale
+        ? []
+        : findGone(prev, next, new Set(changes.deletedTaskIds), goneRef.current).filter(
+            (g) => !isOwnWrite(g.row.id, null),
+          );
+      setGoneState({ forKey: keyText, rows: gone });
+      const visible = new Set(next.map((i) => i.id));
+      const versions = new Map(next.map((i) => [i.id, i.version]));
+      // 自分の書き込みの結果は強調・件数に数えない（RV4-002・003）
+      const touched = changes.taskIds.filter(
+        (id) => visible.has(id) && !isOwnWrite(id, versions.get(id) ?? null),
+      );
+      const count = changes.wholesale ? 0 : touched.length + gone.length;
+      highlight.mark(touched, count, messages.sync.reflected);
+    },
+  });
   const total = pages[0]?.total ?? 0;
   const today = pages[0]?.today ?? '';
   const soonDays = pages[0]?.dueSoonDays ?? 3;
@@ -260,6 +317,7 @@ export function TaskListPage() {
         method: 'PATCH',
         body: { version: row.version, statusId: status.id },
       });
+      recordOwnWrite(row.id, saved.version);
       patchRow(row.id, (r) => ({
         ...r,
         status: saved.status,
@@ -297,6 +355,21 @@ export function TaskListPage() {
   };
 
   // ---- 表示 ----
+  /** 強調（他の利用者の変更。約2秒）と、条件から外れた行の印 */
+  const rowClass = (base: string, id: string) =>
+    [base, highlight.ids.has(id) ? 'row-changed' : '', goneReasons.has(id) ? 'row-gone' : '']
+      .filter(Boolean)
+      .join(' ');
+  const goneMark = (id: string) => {
+    const reason = goneReasons.get(id);
+    if (!reason) return null;
+    return (
+      <span className="row-gone-mark">
+        {reason === 'deleted' ? messages.sync.deletedRow : messages.sync.outOfFilter}
+      </span>
+    );
+  };
+
   const createButton = writable ? (
     <Button
       onClick={() =>
@@ -388,7 +461,10 @@ export function TaskListPage() {
         <Group gap="sm">
           <Button
             variant="default"
-            onClick={() => void invalidateTaskViews(queryClient)}
+            onClick={() => {
+              setGoneState({ forKey: '', rows: [] });
+              void invalidateTaskViews(queryClient);
+            }}
             loading={updating}
             loaderProps={{ size: 'xs' }}
           >
@@ -474,6 +550,10 @@ export function TaskListPage() {
         ) : null}
       </Group>
 
+      <div className="visually-hidden" role="status" aria-live="polite">
+        {highlight.announcement}
+      </div>
+
       {items.length === 0 ? (
         <Text role="status" mt="md">
           {own ? m.emptyFiltered : role === 'viewer' ? m.emptyNoAccess : m.empty}
@@ -483,8 +563,11 @@ export function TaskListPage() {
           {items.map((r) => {
             const due = dueOf(r.plannedEndDate, today, soonDays, r.status.isDone);
             return (
-              <li key={r.id} className="task-card-row">
-                <Text fw={700}>{taskLink(r)}</Text>
+              <li key={r.id} className={rowClass('task-card-row', r.id)}>
+                <Text fw={700}>
+                  {taskLink(r)}
+                  {goneMark(r.id)}
+                </Text>
                 <Text size="sm">
                   <bdi>{r.project.name}</bdi>
                   {r.project.category ? <bdi>（{r.project.category.name}）</bdi> : null}
@@ -552,7 +635,10 @@ export function TaskListPage() {
                 if (!r) return null;
                 const i = vi.index;
                 const due = dueOf(r.plannedEndDate, today, soonDays, r.status.isDone);
-                const cls = due ? (due.kind === 'overdue' ? 'row-overdue' : 'row-soon') : '';
+                const cls = rowClass(
+                  due ? (due.kind === 'overdue' ? 'row-overdue' : 'row-soon') : '',
+                  r.id,
+                );
                 return (
                   <tr
                     key={r.id}
@@ -568,7 +654,10 @@ export function TaskListPage() {
                     }}
                   >
                     <td className="col-no num">{items.length ? (r.no ?? i + 1) : ''}</td>
-                    <td className="col-name">{taskLink(r)}</td>
+                    <td className="col-name">
+                      {taskLink(r)}
+                      {goneMark(r.id)}
+                    </td>
                     {COLUMNS.filter((c) => showCol(c.id)).map((c) => (
                       <td key={c.id} className={c.num ? 'num' : undefined}>
                         {cell(c.id, r, due)}

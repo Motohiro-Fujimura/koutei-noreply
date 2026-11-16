@@ -152,6 +152,8 @@ export const taskMessages = {
   },
   detail: {
     titleEdit: 'タスクを編集',
+    memoCaution:
+      'パスワードや個人情報は書かないでください。メモの内容は変更履歴に残り、このプロジェクトのメンバーが読めます。',
     titleNew: 'タスクを登録',
     titleView: 'タスクの詳細',
     close: '閉じる',

@@ -126,3 +126,21 @@ export type {
   TaskListResponse,
 } from '@app/shared';
 export { dueState, hoursVariance } from '@app/shared';
+
+/**
+ * ---- インクリメント4（ガント・ダッシュボード・変更履歴・変更確認）の型 ----
+ * 応答の形は `@app/shared` の `views.ts`（API 4.5・4.6・4.8。実装メモ W4-2）。
+ */
+export type {
+  DashboardProject,
+  DashboardResponse,
+  DashboardTask,
+  GanttItem,
+  GanttResponse,
+  HistoryEntry,
+  HistoryResponse,
+  SecurityEvent,
+  SecurityEventKind,
+  SyncGlobalKey,
+  SyncResponse,
+} from '@app/shared';

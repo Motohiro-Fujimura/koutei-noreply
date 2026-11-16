@@ -69,8 +69,8 @@ describe('SCR-09 タスク詳細・編集', () => {
       screen.getByRole('img', { name: messages.tasks.variance.short('-4.50') }),
     ).toHaveTextContent('-4.50h ▼');
     expect(screen.getByText(/担当者B/, { selector: 'bdi' })).toBeInTheDocument();
-    // 変更履歴のタブは出さない（#39 はインクリメント4）
-    expect(screen.queryByRole('tab', { name: /変更履歴/ })).not.toBeInTheDocument();
+    // 変更履歴のタブ（#39。インクリメント4）。中身は Scr09TaskDetailPage.history.test.tsx
+    expect(screen.getByRole('tab', { name: /変更履歴/ })).toBeInTheDocument();
   });
 
   it('保存：変えた項目だけを版番号つきで PATCH し、一覧へ戻る', async () => {

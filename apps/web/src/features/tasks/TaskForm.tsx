@@ -22,6 +22,7 @@ import {
   membersQuery,
   projectProcessesQuery,
 } from './api';
+import { recordOwnWrite } from '../sync/ownWrites';
 import { useStatuses, Variance } from './parts';
 import { formatDate, toHalfWidth, varianceOf } from './rules';
 import { showValue, TaskConflictDialog, type ValueNames } from './TaskConflictDialog';
@@ -55,6 +56,10 @@ export interface TaskFormProps {
   /** 閉じる要求の登録（Esc・×・枠の外の操作など。破棄の確認を通す） */
   registerRequestClose?: ((fn: () => void) => void) | undefined;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
+  /** 開いている間に取り直した最新のタスク（変更確認で他の人の更新を知ったとき。フォームには入れない。設計 5.3） */
+  remoteLatest?: Task | undefined;
+  /** 取り直したら削除されていた（404） */
+  remoteGone?: boolean | undefined;
 }
 
 const ID_PREFIX = 'task';
@@ -74,6 +79,8 @@ export function TaskForm({
   onClose,
   registerRequestClose,
   onDirtyChange,
+  remoteLatest,
+  remoteGone = false,
 }: TaskFormProps) {
   const isCreate = task === undefined;
   const client = useQueryClient();
@@ -86,7 +93,8 @@ export function TaskForm({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<ErrorText | null>(null);
   const [conflict, setConflict] = useState<{ error: ApiError; latest: Task | null } | null>(null);
-  const [gone, setGone] = useState(false);
+  const [goneLocal, setGone] = useState(false);
+  const gone = goneLocal || remoteGone;
   const [archived, setArchived] = useState(archivedInitial);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [projectNote, setProjectNote] = useState(false);
@@ -102,6 +110,36 @@ export function TaskForm({
   }, [onDirtyChange, form.dirty]);
 
   const editable = canWrite && !archived && !gone;
+  // 他の人がこのタスクを更新した（変更確認で取り直した版が、開いている版より新しい）。入力は消さない
+  const otherUpdated =
+    !isCreate && !gone && remoteLatest !== undefined && remoteLatest.version > version
+      ? remoteLatest
+      : null;
+  const loadRemote = () => {
+    if (!remoteLatest) return;
+    form.reset(toTaskValues(remoteLatest));
+    setVersion(remoteLatest.version);
+    setLatestTask(remoteLatest);
+  };
+  const updatedBand = otherUpdated ? (
+    <Alert color="yellow" role="status" mb="sm" data-testid="task-updated-band">
+      <Text size="sm">
+        <span aria-hidden="true">⚠ </span>
+        <bdi>
+          {otherUpdated.lastUpdatedBy
+            ? messages.sync.taskUpdatedBy(
+                otherUpdated.lastUpdatedBy.displayName,
+                formatDateTime(otherUpdated.updatedAt),
+                editable,
+              )
+            : messages.sync.taskUpdatedByUnknown(formatDateTime(otherUpdated.updatedAt), editable)}
+        </bdi>
+      </Text>
+      <Button size="compact-sm" variant="default" mt="xs" onClick={loadRemote}>
+        {messages.sync.loadLatest}
+      </Button>
+    </Alert>
+  ) : null;
 
   // 選択肢：プロジェクトの工程・メンバー
   const projectId = v.projectId;
@@ -227,11 +265,13 @@ export function TaskForm({
       if (isCreate) {
         const created = await apiFetch<Task>('/tasks', { method: 'POST', body: createBody(v) });
         savedId = created.id;
+        recordOwnWrite(created.id, created.version);
       } else {
-        await apiFetch<Task>(apiPath`/tasks/${task.id}`, {
+        const saved = await apiFetch<Task>(apiPath`/tasks/${task.id}`, {
           method: 'PATCH',
           body: patchBody(v, form.changed, version),
         });
+        recordOwnWrite(task.id, saved.version);
       }
       void invalidateTaskViews(client, savedId);
       notifications.show({ message: isCreate ? t.created : t.saved, color: 'green' });
@@ -249,6 +289,7 @@ export function TaskForm({
     setBusy(true);
     try {
       await apiFetch(apiPath`/tasks/${task.id}`, { method: 'DELETE', query: { version } });
+      recordOwnWrite(task.id, null);
       void invalidateTaskViews(client, task.id);
       notifications.show({ message: t.deleted, color: 'green' });
       guard.bypass();
@@ -438,13 +479,16 @@ export function TaskForm({
       <div>
         {gone ? (
           <Alert color="red" role="alert" mb="sm">
-            {t.deletedBand}
+            {remoteGone
+              ? `${messages.sync.taskDeleted}${messages.sync.taskDeletedHint}`
+              : t.deletedBand}
           </Alert>
         ) : (
           <Alert color="gray" role="status" mb="sm">
             {archived ? t.archivedBand : t.readOnlyBand}
           </Alert>
         )}
+        {updatedBand}
         <FormAlert tone="error" error={formError} />
         <dl className="detail-list">
           {rows.map(([label, value]) => (
@@ -475,6 +519,7 @@ export function TaskForm({
       noValidate
       className="task-panel-form"
     >
+      {updatedBand}
       <FormAlert tone="error" error={formError} />
       <FormErrorSummary items={form.errorList} fieldId={form.fieldId} />
 
@@ -574,10 +619,15 @@ export function TaskForm({
             error={
               form.errors.memo ? `${messages.auth.form.errorMark}${form.errors.memo}` : undefined
             }
-            aria-describedby={describedBy('memo')}
+            aria-describedby={[describedBy('memo'), `${form.fieldId('memo')}-caution`]
+              .filter(Boolean)
+              .join(' ')}
             onChange={(e) => form.setValue('memo', e.currentTarget.value)}
             onBlur={() => form.blur('memo')}
           />
+          <Text size="xs" id={`${form.fieldId('memo')}-caution`}>
+            {t.memoCaution}
+          </Text>
           <Text size="xs" aria-live="polite">
             {t.memoCount(memoLen)}
           </Text>

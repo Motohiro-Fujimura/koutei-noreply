@@ -8,6 +8,7 @@ import { can } from '../lib/access';
 import { messages } from '../messages';
 import { projectsQuery } from '../features/tasks/api';
 import { validProjectIds } from '../features/tasks/filters';
+import { SyncBands, SyncIndicator } from '../features/sync/SyncStatus';
 import { NoticeBanner } from './NoticeBanner';
 import type { Session } from '../shared';
 
@@ -127,6 +128,7 @@ function ContextBar() {
       <Button variant={mine ? 'filled' : 'default'} size="xs" aria-pressed={mine} onClick={toggle}>
         {messages.context.mine}
       </Button>
+      <SyncIndicator />
     </div>
   );
 }
@@ -272,6 +274,7 @@ export function AppShell({
       ) : (
         <PcHeader session={session} />
       )}
+      {minimal ? null : <SyncBands />}
       {showContextBar ? <ContextBar /> : null}
       <main id="main" className="app-main">
         {children}

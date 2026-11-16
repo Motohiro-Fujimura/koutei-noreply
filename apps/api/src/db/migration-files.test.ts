@@ -86,7 +86,7 @@ describe('Prisma スキーマ', () => {
 });
 
 describe('マイグレーション（DES-048）', () => {
-  it('0001〜0006 が設計の順序・名前で並んでいる', () => {
+  it('0001〜0007 が設計の順序・名前で並んでいる', () => {
     expect(migrationNames).toEqual([
       '0001_tables',
       '0002_constraints',
@@ -94,6 +94,7 @@ describe('マイグレーション（DES-048）', () => {
       '0004_security',
       '0005_seed',
       '0006_ops_reset_mfa',
+      '0007_tasks_seq',
     ]);
   });
 
@@ -201,6 +202,15 @@ describe('マイグレーション（DES-048）', () => {
     expect(s).toContain(`('due_soon_days', '3'::jsonb)`);
     // ユーザーの初期データは入れない（最初の管理者は ops_create_first_admin）
     expect(s).not.toMatch(/INSERT INTO "users"/);
+  });
+
+  it('0007：tasks.seq は IDENTITY で、既存の行は (created_at, id) の順に振る。変更番号のトリガーを止めて行う', () => {
+    const s = sql('0007_tasks_seq');
+    expect(s).toContain('ADD GENERATED ALWAYS AS IDENTITY');
+    expect(s).toContain('ORDER BY "created_at", "id"');
+    expect(s).toContain('DISABLE TRIGGER "trg_tasks_change_no"');
+    expect(s).toContain('ENABLE TRIGGER "trg_tasks_change_no"');
+    expect(s).toContain('CREATE UNIQUE INDEX "uq_tasks_seq"');
   });
 
   it('0006：ops_reset_mfa は SECURITY DEFINER・search_path 固定・app_ops だけに EXECUTE。登録コードは受け取るだけで作らない', () => {

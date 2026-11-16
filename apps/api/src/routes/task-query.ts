@@ -79,11 +79,11 @@ function orderBySql(sort: TaskSort | undefined): Prisma.Sql {
   const field = sort?.field ?? 'no';
   const dir = Prisma.raw(sort?.direction === 'desc' ? 'DESC' : 'ASC');
   if (field === 'no') {
-    // 登録順（Excel の No.）。同時刻でも安定するよう ID を続ける。
-    return Prisma.sql`ORDER BY t.created_at ${dir}, t.id ${dir}`;
+    // 登録順（Excel の No.）は seq（0007。挿入のたびに増える一意の連番。RV4-005）。created_at は同時刻になりうるので使わない。
+    return Prisma.sql`ORDER BY t.seq ${dir}`;
   }
   const expr = Prisma.raw(SORT_EXPRESSIONS[field]);
-  return Prisma.sql`ORDER BY ${expr} ${dir} NULLS LAST, t.created_at ASC, t.id ASC`;
+  return Prisma.sql`ORDER BY ${expr} ${dir} NULLS LAST, t.seq ASC`;
 }
 
 /**
@@ -110,6 +110,8 @@ export function buildTaskQuery(p: {
   /** サーバーが決めた日本時間の日付（`yyyy-mm-dd`）。 */
   today: string;
   dueSoonDays: number;
+  /** `projectId` を指定しても、アーカイブ中のプロジェクトのタスクを含めない（ダッシュボード。REQ-008）。 */
+  alwaysExcludeArchived?: boolean;
 }): TaskQuery {
   const { filter, viewer } = p;
   const conds: Prisma.Sql[] = [Prisma.sql`t.deleted_at IS NULL`];
@@ -121,10 +123,12 @@ export function buildTaskQuery(p: {
        WHERE pm.project_id = t.project_id AND pm.user_id = ${viewer.id}::uuid AND pm.deleted_at IS NULL)`);
   }
 
-  if (filter.projectId !== undefined && filter.projectId.length > 0) {
-    conds.push(Prisma.sql`t.project_id = ANY(${[...filter.projectId]}::uuid[])`);
-  } else if (!filter.includeArchived) {
-    // projectId を指定しなければ、アーカイブ中のプロジェクトのタスクを含めない（指定したら返す）。
+  const hasProjectFilter = filter.projectId !== undefined && filter.projectId.length > 0;
+  if (hasProjectFilter) {
+    conds.push(Prisma.sql`t.project_id = ANY(${[...(filter.projectId ?? [])]}::uuid[])`);
+  }
+  // projectId を指定しなければ、アーカイブ中のプロジェクトのタスクを含めない（指定したら返す）。
+  if (p.alwaysExcludeArchived === true || (!hasProjectFilter && !filter.includeArchived)) {
     conds.push(Prisma.sql`NOT p.is_archived`);
   }
 
@@ -191,4 +195,39 @@ export async function selectKanbanTaskIds(db: Db, q: TaskQuery): Promise<string[
   const rows = await db.$queryRaw<{ id: string }[]>`
     SELECT t.id ${q.from} ORDER BY t.sort_key COLLATE "C", t.id`;
   return rows.map((r) => r.id);
+}
+
+/** 並べ替え後の全件の ID（ダッシュボードの一覧。件数の上限は設けない。REQ-041）。 */
+export async function selectAllTaskIds(db: Db, q: TaskQuery): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT t.id ${q.from} ${q.orderBy}`;
+  return rows.map((r) => r.id);
+}
+
+/**
+ * ガント用：全件を、プロジェクト → 工程の並び順（工程なしは各プロジェクトの末尾）→ 予定開始日（空は末尾）→
+ * 予定終了日（空は末尾）→ 登録順（API 4.5 #42）。プロジェクト名は ja-x-icu（B-14）、同名でも ID で安定させる。
+ */
+export async function selectGanttTaskIds(db: Db, q: TaskQuery): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT t.id ${q.from}
+    ORDER BY p.name COLLATE "ja-x-icu", p.id, pr.sort_order NULLS LAST, pr.id NULLS LAST,
+             t.planned_start_date NULLS LAST, t.planned_end_date NULLS LAST, t.seq`;
+  return rows.map((r) => r.id);
+}
+
+/** ダッシュボードの集計：プロジェクト × 状態ごとの件数と進捗率の合計（権限の範囲・絞り込みは `q` のまま）。 */
+export async function aggregateByProjectStatus(
+  db: Db,
+  q: TaskQuery,
+): Promise<{ projectId: string; statusId: string; count: number; progressSum: number }[]> {
+  const rows = await db.$queryRaw<
+    { project_id: string; status_id: string; n: bigint; sp: bigint }[]
+  >`SELECT t.project_id, t.status_id, count(*) AS n, sum(t.progress) AS sp ${q.from}
+    GROUP BY t.project_id, t.status_id`;
+  return rows.map((r) => ({
+    projectId: r.project_id,
+    statusId: r.status_id,
+    count: Number(r.n),
+    progressSum: Number(r.sp),
+  }));
 }

@@ -6,6 +6,8 @@ import {
   localToIso,
   maintenanceWarnings,
   noticeStatus,
+  formatMaintenanceEnd,
+  currentMaintenanceEnd,
 } from './noticeTime';
 
 describe('お知らせの日時（日本時間）', () => {
@@ -70,5 +72,38 @@ describe('お知らせの日時（日本時間）', () => {
     expect(noticeStatus(n, Date.parse('2026-11-13T12:00:00+09:00'))).toBe('scheduled');
     expect(noticeStatus(n, Date.parse('2026-11-15T12:00:00+09:00'))).toBe('active');
     expect(noticeStatus(n, Date.parse('2026-11-21T00:00:00+09:00'))).toBe('ended');
+  });
+});
+
+describe('保守中の終了予定（SCR-E。設計 7.17）', () => {
+  const n = (start: string, end: string) => ({ maintenanceStart: start, maintenanceEnd: end });
+  const at = (iso: string) => Date.parse(iso);
+
+  it('終了が今日なら時刻だけ（0 詰めしない）、別の日なら日付つき', () => {
+    const end = '2026-11-21T06:00:00+09:00';
+    expect(formatMaintenanceEnd(end, at('2026-11-21T01:00:00+09:00'))).toBe('6:00');
+    expect(formatMaintenanceEnd(end, at('2026-11-20T23:00:00+09:00'))).toBe('11/21（土）6:00');
+  });
+
+  it('停止予定の範囲に今が入っているお知らせの終了を選ぶ（複数なら遅いほう）', () => {
+    const list = [
+      n('2026-11-20T22:00:00+09:00', '2026-11-21T06:00:00+09:00'),
+      n('2026-11-20T22:00:00+09:00', '2026-11-21T08:00:00+09:00'),
+    ];
+    expect(currentMaintenanceEnd(list, at('2026-11-21T01:00:00+09:00'))).toBe(
+      '2026-11-21T08:00:00+09:00',
+    );
+  });
+
+  it('範囲の前・後、停止予定のないお知らせは選ばない', () => {
+    const list = [n('2026-11-20T22:00:00+09:00', '2026-11-21T06:00:00+09:00')];
+    expect(currentMaintenanceEnd(list, at('2026-11-20T12:00:00+09:00'))).toBeNull();
+    expect(currentMaintenanceEnd(list, at('2026-11-21T06:00:00+09:00'))).toBeNull();
+    expect(
+      currentMaintenanceEnd(
+        [{ maintenanceStart: null, maintenanceEnd: null }],
+        at('2026-11-21T01:00:00+09:00'),
+      ),
+    ).toBeNull();
   });
 });

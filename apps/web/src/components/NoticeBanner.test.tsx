@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../messages';
@@ -19,7 +19,7 @@ function item(id: string, body: string, over: Partial<ActiveNotice> = {}): Activ
     id,
     body,
     displayFrom: '2026-11-10T00:00:00+09:00',
-    displayUntil: '2026-11-30T00:00:00+09:00',
+    displayUntil: '2099-11-30T00:00:00+09:00',
     maintenanceStart: null,
     maintenanceEnd: null,
     ...over,
@@ -42,6 +42,22 @@ beforeEach(() => setPhone(false));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('お知らせの帯（設計 5.2。SCR-01 を含む全画面の最上部）', () => {
+  it('表示期間の終了を過ぎたお知らせは、取り直しを待たずに消える（/sync は時刻の切り替わりを伝えない。B-83）', async () => {
+    const until = new Date(Date.now() + 2500).toISOString();
+    setup('/login', [
+      item('n1', 'すぐ終わる', { displayUntil: until }),
+      item('n2', 'まだ続く'),
+      item('n3', 'もう終わっている', { displayUntil: '2020-01-01T00:00:00+09:00' }),
+    ]);
+    expect(await screen.findByText('すぐ終わる')).toBeInTheDocument();
+    expect(screen.queryByText('もう終わっている')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('すぐ終わる')).not.toBeInTheDocument(), {
+      // 実時間で2.5秒後に消えるのを待つ（既定の4秒に余裕を足した値）
+      timeout: 6000,
+    });
+    expect(screen.getByText('まだ続く')).toBeInTheDocument();
+  });
+
   it('ログイン画面（未認証）に出る。region「お知らせ」・見出し語・role="alert" は使わない・閉じるボタンなし', async () => {
     setup('/login', [item('n1', '11/20 夜に更新します')]);
     const region = await screen.findByRole('region', { name: m.region });

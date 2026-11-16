@@ -1,8 +1,12 @@
 import { authMessages } from './auth';
 import { commonMessages } from './common';
+import { dashboardMessages } from './dashboard';
+import { ganttMessages } from './gantt';
+import { historyMessages } from './history';
 import { noticeMessages } from './notices';
 import { projectMessages } from './projects';
 import { settingsMessages } from './settings';
+import { syncMessages } from './sync';
 import { taskMessages } from './tasks';
 import { userMessages } from './users';
 
@@ -16,6 +20,10 @@ export const messages = {
   settings: settingsMessages,
   notices: noticeMessages,
   tasks: taskMessages,
+  gantt: ganttMessages,
+  dashboard: dashboardMessages,
+  sync: syncMessages,
+  history: historyMessages,
   skipToMain: '本文へ移動',
   loading: '読み込み中です',
   nav: {
@@ -62,6 +70,9 @@ export const messages = {
     maintenance: {
       title: 'ただいま保守中です',
       body: 'システムの保守を行っています。しばらくしてから、もう一度開いてください。',
+      /** 停止予定のお知らせがあるときだけ、終了時刻を示す（設計 7.17） */
+      bodyWithEnd: (end: string) =>
+        `システムの保守を行っています。終了予定は ${end} です。しばらくしてから、もう一度開いてください。`,
     },
     network: {
       title: '通信できませんでした',

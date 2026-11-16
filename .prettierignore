@@ -10,3 +10,6 @@ docs
 CLAUDE.md
 *.md
 spikes
+
+# 計測用のビルドの出力（apps/web の pnpm perf:gantt。製品の配信物ではない）
+.perf-dist

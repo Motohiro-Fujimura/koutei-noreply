@@ -132,6 +132,26 @@ describe('テーブルと索引', () => {
     expect(defs.get('idx_ch_entity')).toMatch(/occurred_at DESC, id DESC/);
   });
 
+  it('tasks.seq は GENERATED ALWAYS AS IDENTITY・NOT NULL・一意（0007。RV4-005）', async () => {
+    const col = await owner.query<{
+      is_identity: string;
+      identity_generation: string;
+      is_nullable: string;
+    }>(
+      `SELECT is_identity, identity_generation, is_nullable FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'tasks' AND column_name = 'seq'`,
+    );
+    expect(col.rows[0]).toEqual({
+      is_identity: 'YES',
+      identity_generation: 'ALWAYS',
+      is_nullable: 'NO',
+    });
+    const idx = await owner.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes WHERE tablename = 'tasks' AND indexname = 'uq_tasks_seq'`,
+    );
+    expect(idx.rows[0]?.indexdef).toMatch(/UNIQUE INDEX uq_tasks_seq .*(seq)/);
+  });
+
   it('追記専用の 2 表の主キーは GENERATED ALWAYS AS IDENTITY', async () => {
     const r = await owner.query<{
       table_name: string;

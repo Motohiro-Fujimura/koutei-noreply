@@ -5,6 +5,8 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { createConfig } from '../../eslint.config.base.js';
 
 export default [
+  // 計測用の Node のスクリプト（scripts/）は型検査の対象外（tsconfig に含めない）
+  { ignores: ['scripts/**', '.perf-dist/**'] },
   ...createConfig(import.meta.dirname),
   {
     files: ['**/*.{ts,tsx}'],
@@ -19,6 +21,34 @@ export default [
         {
           selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
           message: 'dangerouslySetInnerHTML は使わない（基本設計 11章・CSP）。',
+        },
+        {
+          // SEC-092：SVAR の外枠は、既定だと外部 CDN から字体を読む（設計 16章-7）。fonts={false} を必須にする
+          selector:
+            "JSXOpeningElement[name.name=/^(Willow|WillowDark|Material)$/]:not(:has(JSXAttribute[name.name='fonts'][value.expression.value=false]))",
+          message:
+            'Willow・WillowDark・Material は fonts={false} を付ける（外部の字体を読まない。設計 16章-7）。',
+        },
+      ],
+      // SEC-092：HTML を直接差し込む部品（Comments・Filter）と、それを含む Editor は使わない（SEC-018）
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@svar-ui/react-gantt',
+              importNames: ['Editor', 'Comments'],
+              message:
+                'SVAR の Editor・Comments は使わない（HTML を差し込む部品を含む。SEC-018・SEC-092）。',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@svar-ui/react-editor', '@svar-ui/react-comments', '@svar-ui/react-filter'],
+              message:
+                'SVAR の Editor・Comments・Filter は使わない（HTML を差し込む部品。SEC-018・SEC-092）。',
+            },
+          ],
         },
       ],
       'no-eval': 'error',

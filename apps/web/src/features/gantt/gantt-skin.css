@@ -1,0 +1,186 @@
+/*
+ * SCR-08 ガントの見た目（設計 7.8.3・8章）。色は src/styles.css のトークンを使う。
+ * 棒の色は状態の tag 色（--bar-tag。a11y.ts が棒に付ける）。期限切れ・間近・完了・開始日未設定は独自のタスク種別。
+ */
+.weekend {
+  background: rgb(0 0 0 / 5%);
+}
+
+/*
+ * 通常の棒：状態の色を薄めに、進捗率の分だけ濃く。部品は棒にタスク種別のクラス（wx-task など）を付け、独自の種別
+ * （overdue・soon・done・su 系）は wx-task に加えて種別名そのもののクラスが付く。以降の種別の規則は、この基本の規則より後に書いて上書きする。
+ */
+.wx-bar.wx-task {
+  background: color-mix(in srgb, var(--bar-tag, var(--c-info)) 38%, white) !important;
+  border: 1px solid var(--bar-tag, var(--c-info));
+}
+.wx-bar.wx-task .wx-progress-percent {
+  background: var(--bar-tag, var(--c-info)) !important;
+}
+
+/* 期限切れ：赤の斜線＋「!」（文字・名札は a11y.ts と Bar） */
+.wx-bar.overdue,
+.wx-bar.su-overdue {
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--c-danger) 0 6px,
+    var(--c-danger-soft) 6px 12px
+  ) !important;
+}
+.wx-bar.overdue .wx-progress-percent,
+.wx-bar.su-overdue .wx-progress-percent {
+  background: rgb(120 0 0 / 50%) !important;
+}
+
+/* 期限間近：黄土色の太い枠線＋時計の印 */
+.wx-bar.soon,
+.wx-bar.su-soon {
+  outline: 3px solid var(--c-warn);
+  outline-offset: -1px;
+}
+
+/* 完了：灰緑＋「✓」 */
+.wx-bar.done {
+  background: #7a9a8a !important;
+}
+.wx-bar.done .wx-progress-percent {
+  background: #5f7f6f !important;
+}
+
+/* 工程・プロジェクトの見出し：配下の期間を覆う括弧形の低い帯 */
+.wx-bar.wx-summary {
+  background: #546e7a;
+  height: 14px !important;
+  margin-top: 8px;
+}
+
+/* 開始日未設定：予定終了日の位置に菱形、左へ伸びる点線（約2日分） */
+.wx-bar.su,
+.wx-bar.su-soon,
+.wx-bar.su-overdue {
+  background: none !important;
+  border: 0 !important;
+  border-bottom: 3px dotted var(--bar-tag, var(--c-info)) !important;
+  border-radius: 0;
+  overflow: visible !important;
+}
+.wx-bar.su .wx-progress-wrapper,
+.wx-bar.su .wx-progress-marker,
+.wx-bar.su-soon .wx-progress-wrapper,
+.wx-bar.su-soon .wx-progress-marker,
+.wx-bar.su-overdue .wx-progress-wrapper,
+.wx-bar.su-overdue .wx-progress-marker {
+  display: none;
+}
+.wx-bar.su::after,
+.wx-bar.su-soon::after,
+.wx-bar.su-overdue::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  transform: rotate(45deg);
+  background: var(--bar-tag, var(--c-info));
+}
+.wx-bar.su-overdue::after {
+  background: var(--c-danger);
+}
+.su-label {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 14px;
+  white-space: nowrap;
+  color: var(--c-ink);
+}
+
+.bar-inner {
+  font-size: var(--fs-xs);
+  color: var(--c-ink);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.wx-bar.overdue .bar-inner {
+  color: #fff;
+  font-weight: 700;
+  text-shadow: 0 0 2px #000;
+}
+.wx-bar.done .bar-inner {
+  color: #fff;
+}
+
+/* 棒に焦点が当たったとき（キーボード）。色だけでなく太い枠線 */
+.wx-bar:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}
+/* 他の利用者の変更の強調（約2秒。色だけでなく太い枠線） */
+.wx-bar[data-changed='true'] {
+  outline: 3px solid var(--c-info);
+  outline-offset: 2px;
+}
+
+.tip {
+  background: #222;
+  color: #fff;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: var(--fs-xs);
+}
+
+/* 当日の線：縦に2px、上端に旗 */
+.today-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--c-info);
+  z-index: 5;
+  pointer-events: none;
+}
+.today-flag {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  background: var(--c-info);
+  color: #fff;
+  font-size: var(--fs-xs);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+/* 外部の字体を読まない（fonts={false}）ので、開閉のアイコンは文字で置き換える（設計 16章-7） */
+.wx-toggle-icon.wxi-menu-down::before {
+  content: '▼';
+  font-size: 10px;
+}
+.wx-toggle-icon.wxi-menu-right::before {
+  content: '▶';
+  font-size: 10px;
+}
+
+.gantt-host {
+  height: 560px;
+  border: 1px solid var(--c-line);
+}
+.gantt-host > .wx-theme,
+.gantt-host .wx-theme,
+.gantt-host .wx-tooltip-area {
+  height: 100%;
+}
+@media (max-width: 767px) {
+  .gantt-host {
+    height: 60vh;
+  }
+}
+
+/* 左の表（幅 360px 固定）：長い名前は省略して、状態の列まで見えるようにする（セルの余白ぶんを見込んだ列幅） */
+.gantt-host .wx-grid .wx-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

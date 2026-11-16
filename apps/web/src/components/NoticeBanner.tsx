@@ -1,6 +1,6 @@
 import { Button } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch } from '../api/client';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { formatMaintenanceRange } from '../lib/noticeTime';
@@ -8,9 +8,31 @@ import { messages } from '../messages';
 import type { ActiveNotice } from '../shared';
 
 export const ACTIVE_NOTICES_KEY = ['notices', 'active'] as const;
-/** 表示中のお知らせの取り直し間隔。設計に指定はない（実装メモ W2-6）。 */
-const REFRESH_MS = 60_000;
 const MAX_SHOWN = 2;
+/** 表示期間の開始（/sync で伝わらない）を拾うための、定期の取り直し（実装メモ B-83・W4-4） */
+const SAFETY_REFRESH_MS = 60_000;
+
+/**
+ * 表示期間の終了を過ぎたお知らせを、取り直しを待たずに消すための時計。次の終了の時刻に1回だけ進める。
+ * （setTimeout の上限を超える先の時刻は、上限で切って、また次に判定する）
+ */
+function useNextExpiryClock(items: readonly Pick<ActiveNotice, 'displayUntil'>[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const current = Date.now();
+    const next = items
+      .map((n) => new Date(n.displayUntil).getTime())
+      .filter((t) => t > current)
+      .sort((a, b) => a - b)[0];
+    if (next === undefined) return undefined;
+    const id = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(next - current + 50, 2 ** 31 - 1),
+    );
+    return () => window.clearTimeout(id);
+  }, [items, now]);
+  return now;
+}
 
 /** 本文（停止予定があれば先頭に「11/20（金）22:00〜11/21（土）6:00 に停止します。」を自動で付ける） */
 export function noticeText(
@@ -72,13 +94,22 @@ export function NoticeBanner() {
 
   const { data } = useQuery({
     queryKey: ACTIVE_NOTICES_KEY,
-    queryFn: ({ signal }) => apiFetch<{ items: ActiveNotice[] }>('/notices/active', { signal }),
-    refetchInterval: REFRESH_MS,
+    queryFn: ({ signal }) =>
+      apiFetch<{ items: ActiveNotice[] }>('/notices/active', { signal, background: true }),
+    // 60秒ごとの取り直しはやめた（SEC-070 ④）。変更確認（GET /sync）の global.notices で取り直す。
+    // 変更確認を動かさない画面（プロジェクト・管理画面）では、画面に戻ったときに取り直す。
+    // 表示期間の開始・終了の時刻が来ただけでは変更番号が進まず /sync では伝わらない（実装メモ B-83）ため、
+    // 終了は端末で判定して消し、開始（これから表示されるお知らせ）は60秒間隔の取り直しで拾う。
     retry: false,
-    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: SAFETY_REFRESH_MS,
   });
 
-  const items = [...(data?.items ?? [])].sort((a, b) => b.displayFrom.localeCompare(a.displayFrom));
+  const now = useNextExpiryClock(data?.items ?? []);
+  const items = (data?.items ?? [])
+    .filter((n) => new Date(n.displayUntil).getTime() > now)
+    .sort((a, b) => b.displayFrom.localeCompare(a.displayFrom));
   if (items.length === 0) return null;
 
   const shown = showAll ? items : items.slice(0, MAX_SHOWN);
