@@ -42,7 +42,14 @@ describe('認証まわりの画面の流れ（設計 4.2）', () => {
     await apiFetch('/users').catch(() => undefined);
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
     expect(router.state.location.search).toBe('?returnTo=%2Ftasks');
-    expect(await screen.findByRole('status')).toHaveTextContent(messages.auth.notice.idle);
+    // 画面の切り替わりの途中で、一覧の読み込み中の表示（role=status）がまだ残ることがあるため、案内の文で探す
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((e) => e.textContent?.includes(messages.auth.notice.idle)),
+      ).toBe(true),
+    );
   });
 
   it('期限内の 401（理由不明）：「ログインの有効期限が切れました」', async () => {

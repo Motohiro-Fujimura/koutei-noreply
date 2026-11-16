@@ -12,7 +12,7 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** JSON 本文（FormData のときは multipart として送る） */
   body?: unknown;
-  query?: Record<string, QueryValue>;
+  query?: Record<string, QueryValue | readonly QueryValue[]>;
   signal?: AbortSignal | undefined;
 }
 
@@ -34,13 +34,23 @@ export function apiPath(
   strings: TemplateStringsArray,
   ...values: readonly (string | number)[]
 ): string {
+  // 空・「.」・「..」は encodeURIComponent が変えず、パスの区切りや1つ上の階層に解釈される（SEC-079）
+  for (const v of values) {
+    const text = String(v);
+    if (text === '' || text === '.' || text === '..') {
+      throw new Error('API のパスに埋め込む値が不正です（空・「.」・「..」は使えません）');
+    }
+  }
   return strings.reduce(
     (acc, part, i) => acc + part + (i < values.length ? encodeURIComponent(String(values[i])) : ''),
     '',
   );
 }
 
-function buildUrl(path: string, query?: Record<string, QueryValue>): string {
+function buildUrl(
+  path: string,
+  query?: Record<string, QueryValue | readonly QueryValue[]>,
+): string {
   if (!path.startsWith('/')) {
     throw new Error('API のパスは "/" で始めてください');
   }
@@ -48,7 +58,10 @@ function buildUrl(path: string, query?: Record<string, QueryValue>): string {
   if (!query) return url;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== null) params.append(key, String(value));
+    // 配列は同じ名前を繰り返す（projectId・statusId。API 4.5）
+    for (const v of Array.isArray(value) ? value : [value]) {
+      if (v !== undefined && v !== null) params.append(key, String(v));
+    }
   }
   const qs = params.toString();
   return qs ? `${url}?${qs}` : url;

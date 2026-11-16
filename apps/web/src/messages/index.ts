@@ -3,6 +3,7 @@ import { commonMessages } from './common';
 import { noticeMessages } from './notices';
 import { projectMessages } from './projects';
 import { settingsMessages } from './settings';
+import { taskMessages } from './tasks';
 import { userMessages } from './users';
 
 /** 画面の文言（詳細設計 画面 6.3・7.17 を元にする）。文言はここに集める。 */
@@ -14,6 +15,7 @@ export const messages = {
   projects: projectMessages,
   settings: settingsMessages,
   notices: noticeMessages,
+  tasks: taskMessages,
   skipToMain: '本文へ移動',
   loading: '読み込み中です',
   nav: {

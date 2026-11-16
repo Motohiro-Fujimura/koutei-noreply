@@ -13,6 +13,9 @@ export const settingsMessages = {
     unsaved: '未保存の変更があります。',
     saved: '保存しました。',
     nothingApplied: '変更は何も反映されていません。入力した内容は残してあります。',
+    deletedChangedTitle: '削除しようとしている行を、他の人が変更しました',
+    deletedChanged: (name: string) =>
+      `削除しようとしている『${name}』は、他の人が変更しました。このまま保存すると、変更された行が削除されます。`,
     reloadFailed: '最新の設定を読み込めませんでした。通信状況を確認して、もう一度お試しください。',
     handle: (name: string) => `『${name}』をドラッグして並べ替え`,
     upLabel: (name: string) => `『${name}』を上へ`,

@@ -63,7 +63,7 @@ describe('アプリの枠組み（PC）', () => {
       'aria-pressed',
       'true',
     );
-    expect(router.state.location.search).toBe('?mine=1');
+    expect(router.state.location.search).toBe('?me=1');
 
     await router.navigate('/projects');
     expect(
@@ -118,10 +118,10 @@ describe('アプリの枠組み（スマートフォン）', () => {
 describe('入口の制御', () => {
   it('未ログイン（401）は SCR-01 へ、開いていた URL を戻り先に持つ', async () => {
     stubSession(() => problemResponse(401, 'UNAUTHENTICATED'));
-    const { router } = renderApp('/tasks?mine=1');
+    const { router } = renderApp('/tasks?me=1');
     expect(await screen.findByRole('heading', { level: 1, name: 'ログイン' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
-    expect(new URLSearchParams(router.state.location.search).get('returnTo')).toBe('/tasks?mine=1');
+    expect(new URLSearchParams(router.state.location.search).get('returnTo')).toBe('/tasks?me=1');
   });
 
   it('初回パスワード変更が必要なら SCR-04 へ移し、ナビゲーションは出さず「ログアウト」だけ', async () => {

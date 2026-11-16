@@ -759,6 +759,60 @@ describe('SCR-11 工程', () => {
     expect(api.calls('PATCH', '/processes/pr1')[1]?.body).toEqual({ version: 6, name: '要求定義' });
   });
 
+  it('名前の変更で 409［閉じる］：他の人も名前を変えていたら「他の人も変更しました（最新：…）」を出す。変えていなければ出さない（RV2-016(a)）', async () => {
+    for (const othersName of ['他の人の名前', '要件定義']) {
+      let first = true;
+      let list = procs();
+      const { user: u, unmount } = setup('admin', {
+        [`GET /projects/${PID}/processes`]: () => ({ items: list }),
+        'PATCH /processes/pr1': () => {
+          if (first) {
+            first = false;
+            list = list.map((p) => (p.id === 'pr1' ? { ...p, name: othersName, version: 6 } : p));
+            return problemResponse(409, 'VERSION_CONFLICT', {
+              conflict: {
+                resource: 'process',
+                id: 'pr1',
+                deleted: false,
+                currentVersion: 6,
+                lastUpdatedBy: null,
+                lastUpdatedAt: NOW,
+                current: null,
+              },
+            });
+          }
+          return { ...procs()[0], version: 7 };
+        },
+      });
+      await openTab(u, tabs.processes(3));
+      await u.click(
+        await screen.findByRole('button', { name: m.processes.renameLabel('要件定義') }),
+      );
+      const dialog = await screen.findByRole('dialog', { name: m.processes.renameTitle });
+      const input = within(dialog).getByLabelText(/工程名/);
+      await u.clear(input);
+      await enter(u, input, '要求定義');
+      await u.click(within(dialog).getByRole('button', { name: m.processes.submitRename }));
+      const conflict = await screen.findByRole('alertdialog', {
+        name: messages.common.conflict.title,
+      });
+      await u.click(within(conflict).getByRole('button', { name: messages.common.conflict.keep }));
+      const note = messages.common.othersChanged(othersName);
+      if (othersName === '他の人の名前') {
+        expect(await within(dialog).findByText(note)).toBeInTheDocument();
+        // 入力を直すと消える
+        await enter(u, within(dialog).getByLabelText(/工程名/), '！');
+        expect(within(dialog).queryByText(note)).not.toBeInTheDocument();
+      } else {
+        await waitFor(() => expect(first).toBe(false));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(within(dialog).queryByText(/他の人も変更しました/)).not.toBeInTheDocument();
+      }
+      unmount();
+      cleanup();
+    }
+  });
+
   it('工程名の見えない文字（400 INVALID_FORMAT）は「表示されない文字（制御文字）が含まれています」', async () => {
     const { user: u } = setup('admin', {
       [`POST /projects/${PID}/processes`]: () =>

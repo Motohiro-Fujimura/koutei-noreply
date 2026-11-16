@@ -6,6 +6,7 @@ import { apiFetch, apiPath } from '../../api/client';
 import { isApiError, type ApiError } from '../../api/problem';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConflictDialog } from '../../components/ConflictDialog';
+import { OthersChangedNote } from '../../components/OthersChangedNote';
 import { FormAlert } from '../../components/FormAlert';
 import { LoadErrorCard, LoadingRows } from '../../components/LoadErrorCard';
 import { useDiscardClose } from '../../hooks/useDiscardGuard';
@@ -54,6 +55,9 @@ function ProcessNameDialog({
   // 名前の変更の競合は、このダイアログの上に競合のダイアログを出す。［閉じる］で入力を残して戻る（RV2-007）
   const [conflict, setConflict] = useState<ApiError | null>(null);
   const [version, setVersion] = useState(process?.version ?? 0);
+  // 比べる基準の名前（開いたときの名前。競合の［閉じる］のあと最新にする）と、他の人も変えたときの最新の名前（RV2-016(a)）
+  const [baseName, setBaseName] = useState(process?.name ?? '');
+  const [othersName, setOthersName] = useState<string | null>(null);
   const { requestClose, discardDialog } = useDiscardClose(name !== (process?.name ?? ''), onClose);
 
   const trimmed = name.trim();
@@ -129,12 +133,17 @@ function ProcessNameDialog({
             onChange={(e) => {
               setName(e.currentTarget.value);
               setServerError(null);
+              setOthersName(null);
             }}
             onBlur={() => setTouched(true)}
             autoComplete="off"
             aria-required
+            aria-describedby={othersName !== null ? 'process-name-others' : undefined}
             data-autofocus
           />
+          {othersName !== null && othersName !== name ? (
+            <OthersChangedNote latest={othersName} id="process-name-others" />
+          ) : null}
           <Group justify="flex-end" mt="lg" gap="sm">
             <Button type="button" variant="default" onClick={requestClose} disabled={busy}>
               {messages.common.cancel}
@@ -159,8 +168,13 @@ function ProcessNameDialog({
             setConflict(null);
             void onRefetch().then((latest) => {
               const mine = latest?.find((x) => x.id === process?.id);
-              if (mine) setVersion(mine.version);
-              else if (latest) onReload(); // 他の人が削除した：戻る先がない
+              if (mine) {
+                setVersion(mine.version);
+                // 利用者が名前を変えていなければ最新に合わせる。変えていて、他の人も変えていれば、上書きの注意を出す
+                if (name === baseName) setName(mine.name);
+                else if (mine.name !== baseName && mine.name !== name) setOthersName(mine.name);
+                setBaseName(mine.name);
+              } else if (latest) onReload(); // 他の人が削除した：戻る先がない
             });
           }}
         />

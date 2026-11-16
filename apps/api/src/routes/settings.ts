@@ -34,6 +34,7 @@ import {
 import { AppError } from '../http/app-error.js';
 import { parseInput } from '../http/parse-input.js';
 import type { Prisma } from '../db/client.js';
+import { findSqlState } from '../db/sql-state.js';
 import { assertActorStillAdmin } from '../auth/actor.js';
 import { auditContextOf, writeAudit, type AuditContext } from '../auth/audit.js';
 import { policyFor } from '../auth/permission-policy.js';
@@ -92,7 +93,7 @@ export function toCategoryDto(row: CategoryRow, projectCount?: number): Category
 }
 
 /** settings.value（jsonb）の期限間近日数。範囲外・数値でない値は設定の破損として 500 にする。 */
-function parseDueSoonValue(value: unknown): number {
+export function parseDueSoonValue(value: unknown): number {
   if (
     typeof value !== 'number' ||
     !Number.isInteger(value) ||
@@ -107,6 +108,16 @@ function parseDueSoonValue(value: unknown): number {
 /** 一意制約（有効な行の名前）の違反を項目つきの 409 にする。 */
 const dup = (): AppError =>
   new AppError('DUPLICATE_VALUE', { errors: [fieldError('name', 'DUPLICATE')] });
+
+/**
+ * 一括保存（#65・#66）での一意制約の違反（23505）。直列化のロックの外の書き込み（CLI など）との競合でだけ起きる。
+ * 一括保存は複数行をまとめて書くため、制約違反のエラーからどの行かを特定できない（制約名は一意索引の名前で、
+ * 行の位置を含まない）。`field: 'name'` のような行に結びつかない項目名を返すと、画面が `items[i].name` の形と
+ * 取り違えるので（RV2-015）、項目のない 409 DUPLICATE_VALUE にする。
+ */
+function bulkDuplicateError(err: unknown): unknown {
+  return findSqlState(err) === '23505' ? new AppError('DUPLICATE_VALUE') : err;
+}
 
 /** ある行を置換する一括更新に使う、番号が変わる行の1文の UPDATE（statuses・categories。工程は projects.ts）。 */
 async function applyStatusOrder(
@@ -515,22 +526,36 @@ export function registerSettingRoutes(app: FastifyInstance, s: AuthServices): vo
                 data: { deletedAt: now, ...stamp },
               });
             }
+            // 一時の名前の先頭は U+2060（WJ）。入力の検査が 1 行の項目で拒否する文字なので、利用者の名前と衝突しない（SEC-080 ②）。
             if (needsTemporaryNames(plan.kept)) {
               const renamed = plan.kept.filter((k) => k.item.name !== k.row.name);
               await tx.$executeRaw`
-                UPDATE statuses AS t SET name = '~' || substr(replace(t.id::text, '-', ''), 1, 20)
+                UPDATE statuses AS t SET name = chr(8288) || substr(replace(t.id::text, '-', ''), 1, 20)
                  WHERE t.id = ANY(${renamed.map((k) => k.row.id)}::uuid[])`;
             }
             if (changed.length > 0) {
-              const affected = await tx.$executeRaw`
+              const updated = await tx.$queryRaw<{ id: string }[]>`
                 UPDATE statuses AS t
                    SET name = v.name, is_done = v.done, sort_order = v.ord, version = t.version + 1,
                        updated_at = ${now}::timestamptz, updated_by = ${auth.user.id}::uuid
                   FROM unnest(${changed.map((k) => k.row.id)}::uuid[], ${changed.map((k) => k.row.version)}::int[],
                               ${changed.map((k) => k.item.name)}::text[], ${changed.map((k) => k.item.isDone)}::boolean[],
                               ${changed.map((k) => k.position)}::int[]) AS v(id, ver, name, done, ord)
-                 WHERE t.id = v.id AND t.version = v.ver AND t.deleted_at IS NULL`;
-              if (affected !== changed.length) throw new AppError('VERSION_CONFLICT');
+                 WHERE t.id = v.id AND t.version = v.ver AND t.deleted_at IS NULL
+                 RETURNING t.id`;
+              if (updated.length !== changed.length) {
+                // 行数が合わない＝版が合わない行がある。最初の行の最新の内容つきで返す（SEC-080 ①。ロックの中なので通常は起きない）。
+                const matched = new Set(updated.map((u) => u.id));
+                const lost = changed.find((k) => !matched.has(k.row.id));
+                const latest =
+                  lost === undefined
+                    ? null
+                    : await tx.status.findUnique({
+                        where: { id: lost.row.id },
+                        select: STATUS_SELECT,
+                      });
+                throw latest === null ? new AppError('VERSION_CONFLICT') : statusConflict(latest);
+              }
             }
             if (plan.created.length > 0) {
               await tx.status.createMany({
@@ -543,7 +568,7 @@ export function registerSettingRoutes(app: FastifyInstance, s: AuthServices): vo
               });
             }
           } catch (err) {
-            throw toDuplicateError(err, 'name');
+            throw bulkDuplicateError(err);
           }
         }
 
@@ -810,22 +835,36 @@ export function registerSettingRoutes(app: FastifyInstance, s: AuthServices): vo
                 data: { deletedAt: now, ...stamp },
               });
             }
+            // 一時の名前の先頭は U+2060（WJ）。入力の検査が 1 行の項目で拒否する文字なので、利用者の名前と衝突しない（SEC-080 ②）。
             if (needsTemporaryNames(plan.kept)) {
               const renamed = plan.kept.filter((k) => k.item.name !== k.row.name);
               await tx.$executeRaw`
-                UPDATE categories AS t SET name = '~' || substr(replace(t.id::text, '-', ''), 1, 20)
+                UPDATE categories AS t SET name = chr(8288) || substr(replace(t.id::text, '-', ''), 1, 20)
                  WHERE t.id = ANY(${renamed.map((k) => k.row.id)}::uuid[])`;
             }
             if (changed.length > 0) {
-              const affected = await tx.$executeRaw`
+              const updated = await tx.$queryRaw<{ id: string }[]>`
                 UPDATE categories AS t
                    SET name = v.name, sort_order = v.ord, version = t.version + 1,
                        updated_at = ${now}::timestamptz, updated_by = ${auth.user.id}::uuid
                   FROM unnest(${changed.map((k) => k.row.id)}::uuid[], ${changed.map((k) => k.row.version)}::int[],
                               ${changed.map((k) => k.item.name)}::text[], ${changed.map((k) => k.position)}::int[])
                        AS v(id, ver, name, ord)
-                 WHERE t.id = v.id AND t.version = v.ver AND t.deleted_at IS NULL`;
-              if (affected !== changed.length) throw new AppError('VERSION_CONFLICT');
+                 WHERE t.id = v.id AND t.version = v.ver AND t.deleted_at IS NULL
+                 RETURNING t.id`;
+              if (updated.length !== changed.length) {
+                // 行数が合わない＝版が合わない行がある。最初の行の最新の内容つきで返す（SEC-080 ①。ロックの中なので通常は起きない）。
+                const matched = new Set(updated.map((u) => u.id));
+                const lost = changed.find((k) => !matched.has(k.row.id));
+                const latest =
+                  lost === undefined
+                    ? null
+                    : await tx.category.findUnique({
+                        where: { id: lost.row.id },
+                        select: CATEGORY_SELECT,
+                      });
+                throw latest === null ? new AppError('VERSION_CONFLICT') : categoryConflict(latest);
+              }
             }
             if (plan.created.length > 0) {
               await tx.category.createMany({
@@ -837,7 +876,7 @@ export function registerSettingRoutes(app: FastifyInstance, s: AuthServices): vo
               });
             }
           } catch (err) {
-            throw toDuplicateError(err, 'name');
+            throw bulkDuplicateError(err);
           }
         }
 

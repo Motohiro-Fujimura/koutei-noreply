@@ -79,10 +79,14 @@ export function useValidatedForm<K extends string>(
 
   return {
     values,
+    /** 比べる基準の値（最初・最後の reset／rebase／adopt の値）。競合の比較表に使う */
+    baseline,
     dirty,
     /** 最初（または最後の reset・rebase）の値から変えた項目。PATCH には、この項目だけを送る（RV2-001） */
     changed,
     setValue,
+    /** 項目を離れたことにする（反対側の欄の再検査など） */
+    blur,
     errors,
     errorList: submitted ? errorList : ([] as FormErrorItem<K>[]),
     fieldId,
@@ -131,6 +135,23 @@ export function useValidatedForm<K extends string>(
         others[k] !== undefined && values[k] !== others[k] ? [[k, others[k]]] : [],
       ),
     ) as Partial<Record<K, string>>,
+    /** 競合の［この内容で読み込む］：選んだ内容を入力にし、基準を最新にする（保存はしない） */
+    adopt: (nextValues: Record<K, string>, nextBaseline: Record<K, string>) => {
+      const both: Partial<Record<K, string>> = {};
+      for (const k of keys) {
+        if (
+          nextValues[k] !== nextBaseline[k] &&
+          values[k] !== baseline[k] &&
+          nextBaseline[k] !== baseline[k]
+        ) {
+          both[k] = nextBaseline[k];
+        }
+      }
+      setOthers(both);
+      setValues(nextValues);
+      setBaseline(nextBaseline);
+      setServer({});
+    },
     reset: (next: Record<K, string> = initial) => {
       setOthers({});
       setValues(next);

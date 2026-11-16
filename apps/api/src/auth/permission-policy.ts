@@ -7,56 +7,44 @@ const fromTable = new WeakSet<object>();
 
 /**
  * 権限表（`@app/shared` の permissions.ts。API 2.8）から、ルートの宣言（config.policy）を作る。
- * ルートに権限を直接書かず、表の番号で参照する（表と実装がずれないように。全セルの試験も同じ表を使う）。
+ * ルートに権限・状態を直接書かず、表の番号で参照する（表と実装がずれないように。全セルの試験も同じ表を使う）。
+ * 表が持つのは mode（公開・任意のセッション・セッション必須）・roles・states・reauth（`true` のものだけ。
+ * `'conditional'` はハンドラが判定する）・activity。
  * `○(M)` のメンバー判定（メンバーでなければ 404）はルートの中で行う（表は「範囲つきで許す」までを持つ）。
+ *
+ * 上書きの引数は持たない（SEC-077・086、RV3-009）：表より緩い宣言を作る経路を残さない。返す値と配列は
+ * `Object.freeze` する（作った後に roles を足されても、登録の検査を通ってしまうのを防ぐ）。表の配列は
+ * 共有なので、コピーしてから固める。
  */
-export function policyFor(id: PermissionId, overrides: Partial<RoutePolicy> = {}): RoutePolicy {
+export function policyFor(id: PermissionId): RoutePolicy {
+  const e = permissionOf(id);
   const policy: RoutePolicy =
-    permissionOf(id).public === true
-      ? { mode: 'public', ...overrides }
-      : { mode: 'session', roles: allowedRoles(id), ...overrides };
-  fromTable.add(policy);
-  return policy;
+    e.public === true
+      ? { mode: 'public' }
+      : {
+          mode: e.optionalSession === true ? 'optional' : 'session',
+          roles: Object.freeze([...allowedRoles(id)]),
+          ...(e.states === undefined ? {} : { states: Object.freeze([...e.states]) }),
+          ...(e.reauth === true ? { reauth: true } : {}),
+          ...(e.activity === undefined ? {} : { activity: e.activity }),
+        };
+  const result: RoutePolicy = Object.freeze(policy);
+  fromTable.add(result);
+  return result;
 }
 
 /**
- * 権限表に移していない /api/v1 のルート（インクリメント1：認証・ユーザー管理。#1〜#7・#9〜#18・#64）。
- * 各ルートの宣言のままにしている（実装メモ B-36。表へ移す計画は 3章）。表に移したら、ここから消す。
- * 新しいルートをここに足してはならない（足すなら権限表に行を足し、policyFor で宣言する）。
+ * 権限表に移していない /api/v1 のルートの許可一覧。インクリメント3で全ルートを表に移したため空
+ * （RV2-005(c)・B-58）。新しいルートをここに足してはならない（足すなら権限表に行を足し、policyFor で宣言する）。
  */
-export const LEGACY_ROUTE_POLICIES: ReadonlySet<string> = new Set([
-  'POST /api/v1/auth/login',
-  'POST /api/v1/auth/logout',
-  'GET /api/v1/auth/session',
-  'POST /api/v1/auth/password',
-  'POST /api/v1/auth/mfa/verify',
-  'POST /api/v1/auth/mfa/enroll',
-  'POST /api/v1/auth/mfa/enroll/confirm',
-  'POST /api/v1/auth/reauth',
-  'GET /api/v1/users',
-  'GET /api/v1/users/directory',
-  'POST /api/v1/users',
-  'GET /api/v1/users/:id',
-  'PATCH /api/v1/users/:id',
-  'POST /api/v1/users/:id/deactivate',
-  'POST /api/v1/users/:id/activate',
-  'POST /api/v1/users/:id/password-reset',
-  'POST /api/v1/users/:id/mfa-reset',
-  'POST /api/v1/users/:id/anonymize',
-]);
-
-/** `mode: 'session'` でロールを絞らないことが意図された API（全ロールが自分の範囲で使う。この3つだけ）。 */
-export const SESSION_WITHOUT_ROLES_ALLOWED: ReadonlySet<string> = new Set([
-  'GET /api/v1/auth/session',
-  'POST /api/v1/auth/password',
-  'GET /api/v1/users/directory',
-]);
+export const LEGACY_ROUTE_POLICIES: ReadonlySet<string> = new Set<string>();
 
 /**
  * ルートの宣言の検査（SEC-072）。問題があれば理由を返す：
  *  - 宣言がない
- *  - `mode: 'session'` なのに roles がない（許可一覧の3つを除く。閲覧者にも書き込みが開くのを防ぐ）
- *  - 権限表（policyFor）から作っておらず、許可一覧（LEGACY_ROUTE_POLICIES）にもない
+ *  - `mode: 'session'` なのに roles がない（閲覧者にも書き込みが開くのを防ぐ。表から作れば必ず roles が付く）
+ *  - 権限表（policyFor）から作っておらず、許可一覧（LEGACY_ROUTE_POLICIES。空）にもない
+ *  - `Object.isFrozen` でない（宣言とその配列は固める。SEC-086）
  */
 export function routePolicyProblem(
   method: string,
@@ -66,12 +54,18 @@ export function routePolicyProblem(
   const key = `${method} ${url}`;
   if (policy === undefined) return `${key}：policy の宣言がありません`;
   if (policy.mode === 'session' && policy.roles === undefined) {
-    if (!SESSION_WITHOUT_ROLES_ALLOWED.has(key)) {
-      return `${key}：mode 'session' には roles が必要です（全ロールに開くことが意図なら許可一覧に足す）`;
-    }
+    return `${key}：mode 'session' には roles が必要です`;
   }
   if (!fromTable.has(policy) && !LEGACY_ROUTE_POLICIES.has(key)) {
     return `${key}：権限表（policyFor）から作った宣言でも、許可一覧のルートでもありません`;
+  }
+  // 作った後に書き換えられた宣言を通さない（SEC-086）。
+  if (!(
+    Object.isFrozen(policy) &&
+    (policy.roles === undefined || Object.isFrozen(policy.roles)) &&
+    (policy.states === undefined || Object.isFrozen(policy.states))
+  )) {
+    return `${key}：宣言が固められていません（policyFor の返す値は変更できません）`;
   }
   return null;
 }

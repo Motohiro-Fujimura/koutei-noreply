@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Text, TextInput } from '@mantine/core';
+import { Alert, Button, Checkbox, Group, Text, TextInput } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type DragEvent } from 'react';
@@ -20,7 +20,7 @@ import {
   type SettingsResponse,
 } from '../../shared';
 import { fetchSettings, pickItems, SETTINGS_KEY } from './api';
-import { rebaseDraft } from './rebase';
+import { deletedButChanged, rebaseDraft } from './rebase';
 
 const c = messages.settings.common;
 
@@ -114,6 +114,8 @@ export function ListTab({
   const [conflict, setConflict] = useState<ApiError | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  /** 利用者が下書きで削除し、他の人が変更した行の最新の名前（RV2-016(b)。次の保存の前に知らせる） */
+  const [deletedChanged, setDeletedChanged] = useState<string[]>([]);
 
   const dirty = signature(draft) !== signature(toRows(base));
 
@@ -186,6 +188,7 @@ export function ListTab({
     setTouched(new Set());
     setRowServerErrors({});
     setFormError(null);
+    setDeletedChanged([]);
   };
 
   // 元に戻す：入力が変わっていれば確認（設計 7.15.1・6.2）
@@ -227,6 +230,7 @@ export function ListTab({
     setSubmitted(false);
     setTouched(new Set());
     setRowServerErrors({});
+    setDeletedChanged([]);
   };
 
   const adopt = async () => adoptSettings(await fetchSettings(queryClient));
@@ -291,7 +295,7 @@ export function ListTab({
         setFormError(describeApiError(e));
       } else if (e.code === 'VERSION_CONFLICT') {
         setConflict(e);
-      } else if (e.status === 400 && rowErrorsOf(e)) {
+      } else if ((e.status === 400 || e.code === 'DUPLICATE_VALUE') && rowErrorsOf(e)) {
         const rows = rowErrorsOf(e) ?? {};
         setRowServerErrors(rows);
         setSubmitted(true);
@@ -347,6 +351,7 @@ export function ListTab({
     try {
       const fetched = await fetchSettings(queryClient);
       const latest = pickItems(kind, fetched);
+      setDeletedChanged(deletedButChanged(base, draft, latest).map((l) => l.name));
       setDraft((rows) => rebaseDraft(base, rows, latest));
       setBase(latest);
       setBaseCursor(fetched.cursor);
@@ -378,6 +383,15 @@ export function ListTab({
   return (
     <div>
       <FormAlert tone="error" error={formError} />
+      {deletedChanged.length > 0 ? (
+        <Alert color="yellow" mb="sm" role="status" title={`⚠ ${c.deletedChangedTitle}`}>
+          {deletedChanged.map((n) => (
+            <Text size="sm" key={n}>
+              <bdi>{c.deletedChanged(n)}</bdi>
+            </Text>
+          ))}
+        </Alert>
+      ) : null}
       <FormErrorSummary items={errorList} fieldId={fieldId} />
       <Group justify="space-between" align="flex-end">
         <Text fw={700}>{heading}</Text>

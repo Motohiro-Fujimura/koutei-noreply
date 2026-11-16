@@ -208,7 +208,10 @@ describe('#65 PUT /settings/statuses（一括保存）', () => {
 
     // 数：1 件・11 件
     expectProblem(await putStatuses(before.cursor, [rows[4]]), 409, 'STATUS_COUNT_OUT_OF_RANGE');
-    const eleven = [...rows, ...Array.from({ length: 6 }, (_, i) => ({ name: `追加${i}` }))];
+    const eleven = [
+      ...rows,
+      ...Array.from({ length: 6 }, (_, i) => ({ name: `追加${i}`, isDone: false })),
+    ];
     expectProblem(await putStatuses(before.cursor, eleven), 409, 'STATUS_COUNT_OUT_OF_RANGE');
     await unchanged();
 
@@ -395,5 +398,98 @@ describe('#66 PUT /settings/categories（一括保存）', () => {
     );
     expectProblem(conflict, 409, 'VERSION_CONFLICT');
     expect((await settings()).categories.map((x) => x.id)).toContain(other.id);
+  });
+});
+
+describe('#65 の isDone は必須（RV2-017(c)。設計 v0.11）', () => {
+  it('isDone を省略した行は 400（items[i].isDone・REQUIRED）。何も変わらない', async () => {
+    const before = await settings();
+    const rows: unknown[] = before.statuses.map((s) => sRow(s as S));
+    rows[1] = { id: before.statuses[1]?.id, version: before.statuses[1]?.version, name: '省略' };
+    const r = await putStatuses(before.cursor, rows);
+    expectProblem(r, 400, 'VALIDATION_FAILED');
+    expect(r.body.errors).toEqual([
+      expect.objectContaining({ field: 'items[1].isDone', code: 'REQUIRED' }),
+    ]);
+    expect((await settings()).statuses.map((s) => s.name)).toEqual(
+      before.statuses.map((s) => s.name),
+    );
+    // 型違いは INVALID_TYPE
+    const bad = await putStatuses(before.cursor, [
+      { ...sRow(before.statuses[0] as S), isDone: 'true' },
+    ]);
+    expect(bad.body.errors[0]).toMatchObject({ field: 'items[0].isDone', code: 'INVALID_TYPE' });
+  });
+});
+
+describe('一時の名前は利用者の名前と衝突しない（SEC-080 ②）', () => {
+  /** 以前の一時の名前（'~' ＋ id の先頭20桁）。利用者が同じ名前を作っていた場合の再現用。 */
+  const oldTemp = (id: string) => `~${id.replace(/-/g, '').slice(0, 20)}`;
+
+  it('状態：A↔B の入れ替えは、~＋id の名前の行があっても成功する', async () => {
+    const before = await settings();
+    const [a, b, ...rest] = before.statuses as S[];
+    // 以前の一時の名前と同じ名前の状態を、利用者が作っておく
+    const decoyRows: unknown[] = [
+      ...before.statuses.map((s) => sRow(s as S)),
+      { name: oldTemp((a as S).id), isDone: false },
+    ];
+    const decoy = await putStatuses(before.cursor, decoyRows);
+    expect(decoy.status, JSON.stringify(decoy.body)).toBe(200);
+    const mid = await settings();
+    const rows = mid.statuses as S[];
+    const ia = rows.findIndex((s) => s.id === a?.id);
+    const ib = rows.findIndex((s) => s.id === b?.id);
+    const swapped = rows.map((s, i) =>
+      i === ia
+        ? { ...sRow(s), name: (rows[ib] as S).name }
+        : i === ib
+          ? { ...sRow(s), name: (rows[ia] as S).name }
+          : sRow(s),
+    );
+    const r = await putStatuses(mid.cursor, swapped);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const after = (await settings()).statuses;
+    expect(after.find((s) => s.id === a?.id)?.name).toBe((rows[ib] as S).name);
+    expect(after.find((s) => s.id === b?.id)?.name).toBe((rows[ia] as S).name);
+    expect(after.some((s) => s.name === oldTemp((a as S).id))).toBe(true); // 利用者の行はそのまま
+    expect(rest.length).toBeGreaterThan(0);
+  });
+
+  it('区分：同じ（~＋id の名前の行があっても入れ替えられる）', async () => {
+    const before = await settings();
+    const [a, b] = before.categories as C[];
+    const decoy = await putCategories(before.cursor, [
+      ...before.categories.map((c) => cRow(c as C)),
+      { name: oldTemp((a as C).id) },
+    ]);
+    expect(decoy.status, JSON.stringify(decoy.body)).toBe(200);
+    const mid = await settings();
+    const rows = mid.categories as C[];
+    const ia = rows.findIndex((c) => c.id === a?.id);
+    const ib = rows.findIndex((c) => c.id === b?.id);
+    const swapped = rows.map((c, i) =>
+      i === ia
+        ? { ...cRow(c), name: (rows[ib] as C).name }
+        : i === ib
+          ? { ...cRow(c), name: (rows[ia] as C).name }
+          : cRow(c),
+    );
+    const r = await putCategories(mid.cursor, swapped);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const after = (await settings()).categories;
+    expect(after.find((c) => c.id === a?.id)?.name).toBe((rows[ib] as C).name);
+    expect(after.find((c) => c.id === b?.id)?.name).toBe((rows[ia] as C).name);
+  });
+
+  it('一時の名前の先頭（U+2060）は、1行の項目の入力では作れない文字', async () => {
+    const before = await settings();
+    const name = `${String.fromCodePoint(0x2060)}${oldTemp('x').slice(1)}`;
+    const r = await putCategories(before.cursor, [
+      ...before.categories.map((c) => cRow(c as C)),
+      { name },
+    ]);
+    expectProblem(r, 400, 'VALIDATION_FAILED');
+    expect(r.body.errors[0]).toMatchObject({ code: 'INVALID_FORMAT' });
   });
 });

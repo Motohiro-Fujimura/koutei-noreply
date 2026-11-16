@@ -18,6 +18,7 @@ export interface BaseItem {
   id: string;
   name: string;
   isDone?: boolean | undefined;
+  version?: number | undefined;
   count?: number | undefined;
 }
 
@@ -81,4 +82,28 @@ export function rebaseDraft(
   rows.push(...othersAdded.map(toRow));
   rows.push(...added);
   return rows;
+}
+
+/**
+ * 利用者が下書きで削除した行のうち、他の人が（基準のあとに）変更したもの（RV2-016(b)）。
+ * ［閉じる］のあと基準が最新になるため、次の保存は注意なしにその行を削除してしまう。呼び出し側が一覧の上で知らせる。
+ * 返すのは最新の行。
+ */
+export function deletedButChanged(
+  oldBase: readonly BaseItem[],
+  draft: readonly DraftRow[],
+  latest: readonly BaseItem[],
+): BaseItem[] {
+  const draftIds = new Set(draft.flatMap((r) => (r.id ? [r.id] : [])));
+  const latestById = new Map(latest.map((l) => [l.id, l]));
+  return oldBase.flatMap((o) => {
+    if (draftIds.has(o.id)) return [];
+    const l = latestById.get(o.id);
+    if (!l) return [];
+    const changed =
+      l.name !== o.name ||
+      (l.isDone ?? false) !== (o.isDone ?? false) ||
+      (l.version !== undefined && o.version !== undefined && l.version !== o.version);
+    return changed ? [l] : [];
+  });
 }

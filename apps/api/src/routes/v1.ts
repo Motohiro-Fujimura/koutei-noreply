@@ -6,6 +6,7 @@ import { registerAuthRoutes } from './auth.js';
 import { registerNoticeRoutes } from './notices.js';
 import { registerProjectRoutes } from './projects.js';
 import { registerSettingRoutes } from './settings.js';
+import { registerTaskRoutes } from './tasks.js';
 import { registerUserRoutes } from './users.js';
 
 export interface V1Options {
@@ -16,7 +17,7 @@ export interface V1Options {
 /**
  * /api/v1 配下のルートの入口。認証・認可のガード（回数制限・セッション・状態・CSRF・権限）は、
  * このプラグインの中の全ルートの前に通る（登録した範囲だけ。未登録のパスは 404）。
- * 認証（DES-054）・ユーザー管理（DES-055）・プロジェクト／工程（DES-056）・設定／お知らせ（DES-059）を登録する。
+ * 認証（DES-054）・ユーザー管理（DES-055）・プロジェクト／工程（DES-056）・設定／お知らせ（DES-059）・タスク／ビュー（DES-057・058）を登録する。
  * 後続のインクリメントのルートもここに足す。
  */
 export const registerV1Routes: FastifyPluginCallback<V1Options> = (app, opts, done) => {
@@ -29,6 +30,7 @@ export const registerV1Routes: FastifyPluginCallback<V1Options> = (app, opts, do
     registerUserRoutes(app, services);
     registerProjectRoutes(app, services);
     registerSettingRoutes(app, services);
+    registerTaskRoutes(app, services);
     registerNoticeRoutes(app, services);
   }
   done();

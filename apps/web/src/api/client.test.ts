@@ -189,4 +189,12 @@ describe('apiPath（パスの部品の符号化。SEC-073）', () => {
     expect(apiPath`/projects/${'../users?x=1'}`).toBe('/projects/..%2Fusers%3Fx%3D1');
     expect(apiPath`/a/${1}/b/${'é'}`).toBe('/a/1/b/%C3%A9');
   });
+  it('空・「.」・「..」は例外にする（SEC-079。パスの区切りや1つ上の階層に解釈されるため）', () => {
+    expect(() => apiPath`/projects/${''}/members`).toThrow();
+    expect(() => apiPath`/projects/${'.'}/members`).toThrow();
+    expect(() => apiPath`/projects/${'..'}/members`).toThrow();
+    expect(() => apiPath`/tasks/${'a'}/${'..'}`).toThrow();
+    // 点を含むだけの値は通す
+    expect(apiPath`/x/${'a.b'}/${'...'}`).toBe('/x/a.b/...');
+  });
 });

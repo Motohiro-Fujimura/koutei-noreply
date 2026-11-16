@@ -1,6 +1,812 @@
-import { PlaceholderPage } from '../components/PlaceholderPage';
+import {
+  closestCorners,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { Button, Group, Menu, Modal, Progress, Skeleton, Text } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { apiFetch, apiPath } from '../api/client';
+import { isApiError, type ApiError } from '../api/problem';
+import { useSession } from '../api/session';
+import { ConflictDialog } from '../components/ConflictDialog';
+import { LoadErrorCard } from '../components/LoadErrorCard';
+import { PageHeading } from '../components/PageHeading';
+import { fetchKanban, fetchTaskTotal, invalidateTaskViews, kanbanKey } from '../features/tasks/api';
+import { FilterLoadNotice } from '../features/tasks/FilterLoadNotice';
+import { FilterBar } from '../features/tasks/FilterBar';
+import { hasOwnFilters, rangeOrderError } from '../features/tasks/filters';
+import {
+  columnDroppableId,
+  createKeyboardCoordinates,
+  dropTargetFromOver,
+} from '../features/tasks/kanbanDnd';
+import {
+  applyMove,
+  findCard,
+  isNoop,
+  neighborsAfterMove,
+  relativeIndex,
+  revertMove,
+} from '../features/tasks/kanbanOps';
+import {
+  DueBadge,
+  dueOf,
+  isArchivedProject,
+  StatusChoice,
+  UserName,
+  Variance,
+} from '../features/tasks/parts';
+import { formatHours, formatShortDate } from '../features/tasks/rules';
+import { canWriteTasks } from '../features/tasks/taskAccess';
+import type { KanbanCard, KanbanColumn, KanbanResponse } from '../features/tasks/types';
+import { useTaskFilters } from '../features/tasks/useTaskFilters';
+import { useOpenTask, useViewParams } from '../features/tasks/viewContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import { describeApiError } from '../lib/apiMessage';
+import { stateColor } from '../lib/stateColor';
+import { messages } from '../messages';
 
-/** SCR-07 かんばん */
+const m = messages.tasks.kanban;
+const tm = messages.tasks;
+
+type Color = ReturnType<typeof stateColor>;
+
+/** 読み上げのための、つかんでいるカードの名前と位置（ドラッグの途中で更新する） */
+interface Spoken {
+  name: string;
+  status: string;
+  index: number;
+  /** 前回の読み上げのあとに位置が変わったか（つかんだ直後の「同じ位置」を読み上げない） */
+  moved: boolean;
+}
+
+/**
+ * SCR-07 かんばん（DES-012・DES-108・DES-120）。ドラッグは dnd-kit（ADR-008）：ポインターは6px動いてから、
+ * キーボードは Space でつかみ ← → ↑ ↓ で動かして Space で置く（読み上げは日本語）。
+ * 代替の ◀▶・⋮ も残す。スマートフォンはドラッグを使わない（実装メモ W3-9）。
+ */
 export function KanbanPage() {
-  return <PlaceholderPage scrId="SCR-07" title="かんばん" />;
+  const { params, setParams } = useViewParams();
+  const { filters, ready: filtersReady, failed, retry } = useTaskFilters();
+  const phone = useIsPhone();
+  const queryClient = useQueryClient();
+  const { open, create } = useOpenTask();
+  const { data: session } = useSession();
+  const writableRole = canWriteTasks(session?.user.role);
+  const key = kanbanKey(filters);
+  const rangeInvalid = rangeOrderError(filters.due);
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchKanban(filters, signal),
+    placeholderData: (prev) => prev,
+    enabled: filtersReady && !rangeInvalid,
+  });
+  const own = hasOwnFilters(filters);
+  const allCount = useQuery({
+    queryKey: ['tasks', 'count', filters.projects, filters.archived, filters.mine],
+    queryFn: ({ signal }) =>
+      fetchTaskTotal({ ...filters, plan: [], actual: [], status: [], due: null }, signal),
+    enabled: own && filtersReady && !rangeInvalid,
+  });
+
+  const columns = query.data?.columns ?? [];
+  const today = query.data?.today ?? '';
+  const soonDays = query.data?.dueSoonDays ?? 3;
+  const colorOf = (i: number) => stateColor(i + 1, columns.length || 5);
+
+  // ---- 状態 ----
+  const [activeId, setActiveId] = useState<string | null>(null);
+  /** ドラッグ中に描く盤（動かした後の形。確定は置いたとき） */
+  const [preview, setPreview] = useState<KanbanColumn[] | null>(null);
+  // 描いている盤の置き場（ドラッグ中だけ中身がある。キーボードの座標の関数も読む）
+  const live = useRef<KanbanColumn[] | null>(null);
+  const spoken = useRef<Spoken | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const [conflict, setConflict] = useState<{ error: ApiError; operation: string } | null>(null);
+  const [picker, setPicker] = useState<KanbanCard | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+
+  const shown = preview ?? columns;
+  const canMove = (card: KanbanCard) => writableRole && !isArchivedProject(card.project);
+  const dragEnabled = !phone;
+
+  /** いまの確定した盤（取得済みの内容）。ドラッグの途中の盤は含まない */
+  const truth = () => queryClient.getQueryData<KanbanResponse>(key)?.columns ?? [];
+
+  // ---- 移動の確定（楽観的な更新。失敗したときはそのカードだけ戻す） ----
+  const commitMove = async (cardId: string, toCol: number, toIndex: number) => {
+    const current = truth();
+    const from = findCard(current, cardId);
+    const target = current[toCol];
+    const original = from ? current[from.col]?.cards[from.index] : undefined;
+    if (!from || !target || !original || busyIds.has(cardId)) return;
+    if (isNoop(current, cardId, toCol, toIndex)) return;
+    const fromStatus = current[from.col]?.status.name ?? '';
+    const neighbors = neighborsAfterMove(current, cardId, toCol, toIndex);
+    queryClient.setQueryData<KanbanResponse>(key, (prev) =>
+      prev ? { ...prev, columns: applyMove(prev.columns, cardId, toCol, toIndex) } : prev,
+    );
+    setBusyIds((s) => new Set(s).add(cardId));
+    try {
+      const saved = await apiFetch<{ version: number; progress: number }>(
+        apiPath`/tasks/${cardId}/move`,
+        {
+          method: 'POST',
+          body: { version: original.version, statusId: target.status.id, ...neighbors },
+        },
+      );
+      queryClient.setQueryData<KanbanResponse>(key, (prev) =>
+        prev
+          ? {
+              ...prev,
+              columns: prev.columns.map((c) => ({
+                ...c,
+                cards: c.cards.map((x) =>
+                  x.id === cardId ? { ...x, version: saved.version, progress: saved.progress } : x,
+                ),
+              })),
+            }
+          : prev,
+      );
+      // 一覧など、ほかの画面の表示を取り直す（`/sync` が入るまでの方式。実装メモ W3-4）
+      void queryClient.invalidateQueries({ queryKey: ['tasks', 'list'] });
+    } catch (e) {
+      // 失敗したカードだけを元へ戻す。重なって成功した別の移動は残す（RV3-005）
+      queryClient.setQueryData<KanbanResponse>(key, (prev) =>
+        prev
+          ? { ...prev, columns: revertMove(prev.columns, original, from.col, from.index) }
+          : prev,
+      );
+      if (isApiError(e) && e.code === 'VERSION_CONFLICT') {
+        setConflict({
+          error: e,
+          operation: m.moveOp(original.name, fromStatus, target.status.name),
+        });
+      } else if (isApiError(e) && e.code === 'POSITION_STALE') {
+        void queryClient.invalidateQueries({ queryKey: ['tasks', 'kanban'] });
+        notifications.show({ message: m.stale, color: 'yellow', autoClose: 4000 });
+      } else if (isApiError(e) && e.code === 'PROJECT_ARCHIVED') {
+        notifications.show({ message: messages.common.archived.body, color: 'red' });
+        void queryClient.invalidateQueries({ queryKey: ['tasks', 'kanban'] });
+      } else {
+        notifications.show({ message: describeApiError(e).message, color: 'red' });
+      }
+    } finally {
+      setBusyIds((s) => {
+        const next = new Set(s);
+        next.delete(cardId);
+        return next;
+      });
+    }
+  };
+
+  const stepColumn = (card: KanbanCard, delta: -1 | 1) => {
+    const pos = findCard(columns, card.id);
+    if (!pos) return;
+    const to = pos.col + delta;
+    const len = columns[to]?.cards.length ?? 0;
+    // 隣の列の末尾に入る
+    void commitMove(card.id, to, len);
+  };
+
+  const moveWithin = (card: KanbanCard, where: 'top' | 'up' | 'down' | 'bottom') => {
+    const pos = findCard(columns, card.id);
+    const idx = relativeIndex(columns, card.id, where);
+    if (pos && idx !== null) void commitMove(card.id, pos.col, idx);
+  };
+
+  // ---- ドラッグ（dnd-kit） ----
+  const speak = (board: readonly KanbanColumn[], id: string): Spoken | null => {
+    const pos = findCard(board, id);
+    const card = pos ? board[pos.col]?.cards[pos.index] : undefined;
+    if (!pos || !card) return null;
+    return {
+      name: card.name,
+      status: board[pos.col]?.status.name ?? '',
+      index: pos.index,
+      moved: false,
+    };
+  };
+  const finishDrag = () => {
+    live.current = null;
+    setActiveId(null);
+    setPreview(null);
+  };
+  const onDragStart = (e: DragStartEvent) => {
+    const id = String(e.active.id);
+    live.current = truth();
+    spoken.current = speak(live.current, id);
+    setActiveId(id);
+    setPreview(live.current);
+  };
+  const onDragOver = (e: DragOverEvent) => {
+    const { active, over } = e;
+    const board = live.current;
+    if (!over || !board) return;
+    const id = String(active.id);
+    const target = dropTargetFromOver(board, id, String(over.id), {
+      activeTop: active.rect.current.translated?.top ?? null,
+      overTop: over.rect.top,
+      overHeight: over.rect.height,
+    });
+    if (!target || isNoop(board, id, target.col, target.index)) return;
+    live.current = applyMove(board, id, target.col, target.index);
+    const next = speak(live.current, id);
+    spoken.current = next && { ...next, moved: true };
+    setPreview(live.current);
+  };
+  const onDragEnd = (e: DragEndEvent) => {
+    const id = String(e.active.id);
+    const board = live.current;
+    if (board) spoken.current = speak(board, id);
+    finishDrag();
+    if (!e.over || !board) return;
+    const pos = findCard(board, id);
+    if (pos) void commitMove(id, pos.col, pos.index);
+  };
+
+  const announcements: Announcements = {
+    onDragStart: () =>
+      spoken.current
+        ? m.announce.grab(spoken.current.name, spoken.current.status, spoken.current.index + 1)
+        : undefined,
+    onDragOver: ({ over }) => {
+      const s = spoken.current;
+      if (!over || !s?.moved) return undefined;
+      s.moved = false;
+      return m.announce.move(s.status, s.index + 1);
+    },
+    onDragEnd: ({ over }) =>
+      over && spoken.current
+        ? m.announce.drop(spoken.current.status, spoken.current.index + 1)
+        : m.announce.cancel,
+    onDragCancel: () => m.announce.cancel,
+  };
+
+  // スマートフォンではセンサーを付けない（ドラッグ・並べ替えは出さない）
+  const keyboardCoordinates = useMemo(
+    // eslint-disable-next-line react-hooks/refs -- 座標の関数は、ドラッグ中のキー操作のときに初めて ref を読む（描画中には読まない）
+    () => createKeyboardCoordinates(() => live.current ?? []),
+    [],
+  );
+  const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 6 } });
+  const keyboard = useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates });
+  const sensors = useSensors(pointer, keyboard);
+  const noSensors = useSensors();
+
+  const jump = (colIndex: number) => {
+    const el = boardRef.current?.querySelectorAll<HTMLElement>('[data-column]')[colIndex];
+    el?.scrollIntoView?.({ inline: 'start', block: 'nearest' });
+  };
+
+  const reload = () => {
+    setConflict(null);
+    void invalidateTaskViews(queryClient);
+  };
+
+  // ---- 表示 ----
+  const header = (
+    <>
+      <Group justify="space-between" align="flex-start" mb="md">
+        <PageHeading title={m.title} />
+        <Group gap="sm">
+          <Button
+            variant="default"
+            onClick={() => void invalidateTaskViews(queryClient)}
+            loading={query.isFetching && !query.isPending}
+            loaderProps={{ size: 'xs' }}
+          >
+            {query.isFetching && !query.isPending ? tm.refreshing : tm.refresh}
+          </Button>
+          {writableRole ? (
+            <Button
+              onClick={() =>
+                create({
+                  projectId: filters.projects.length === 1 ? filters.projects[0] : undefined,
+                })
+              }
+            >
+              {m.create}
+            </Button>
+          ) : null}
+        </Group>
+      </Group>
+      <FilterBar filters={filters} params={params} setParams={setParams} withStatus={false} />
+      <FilterLoadNotice failed={failed} onRetry={retry} />
+    </>
+  );
+
+  if (rangeInvalid && !query.data) {
+    // 期間の指定が誤りのときは取得を始めない。骨組みを出し続けず、直せば出ることを案内する（RV3-014）
+    return (
+      <section data-scr="SCR-07">
+        {header}
+        <Text role="status" mt="md">
+          {tm.filter.rangeHint}
+        </Text>
+      </section>
+    );
+  }
+  if (query.isPending && !query.data) {
+    return (
+      <section data-scr="SCR-07">
+        {header}
+        <div role="status" aria-busy="true" aria-label={m.loading} className="kanban-board">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="kanban-col">
+              <Skeleton height={28} m="xs" />
+              {Array.from({ length: 3 }, (_, j) => (
+                <Skeleton key={j} height={120} m="xs" />
+              ))}
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (query.isError && !query.data) {
+    return (
+      <section data-scr="SCR-07">
+        {header}
+        <LoadErrorCard
+          message={m.loadFailed}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      </section>
+    );
+  }
+
+  const shownTotal = shown.reduce((n, c) => n + c.cards.length, 0);
+  const allTotal = own ? (allCount.data ?? shownTotal) : shownTotal;
+  const activeCard = activeId
+    ? shown.flatMap((c) => c.cards).find((c) => c.id === activeId)
+    : undefined;
+  const activeCol = activeId ? findCard(shown, activeId)?.col : undefined;
+
+  return (
+    <section data-scr="SCR-07">
+      {header}
+      <Text role="status" aria-live="polite" mb="xs">
+        {m.counts(shownTotal, allTotal)}
+      </Text>
+      {shownTotal === 0 ? (
+        <Text mt="md" role="status">
+          {own ? m.emptyFiltered : m.empty}
+        </Text>
+      ) : null}
+
+      {columns.length >= 6 || phone ? (
+        <nav aria-label={m.jump} className="kanban-jump">
+          <Group gap="xs" wrap="nowrap" style={{ overflowX: 'auto' }}>
+            {columns.map((c, i) => (
+              <Button
+                key={c.status.id}
+                size="compact-sm"
+                variant="default"
+                aria-label={m.jumpTo(c.status.name, shown[i]?.cards.length ?? 0)}
+                onClick={() => jump(i)}
+              >
+                {c.status.name} {shown[i]?.cards.length ?? 0}
+              </Button>
+            ))}
+          </Group>
+        </nav>
+      ) : null}
+
+      <DndContext
+        sensors={dragEnabled ? sensors : noSensors}
+        collisionDetection={closestCorners}
+        autoScroll
+        accessibility={{
+          announcements,
+          screenReaderInstructions: { draggable: m.instructions },
+        }}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDragEnd={onDragEnd}
+        onDragCancel={finishDrag}
+      >
+        <div ref={boardRef} className={phone ? 'kanban-board kanban-snap' : 'kanban-board'}>
+          {shown.map((col, ci) => {
+            const color = colorOf(ci);
+            const first = ci === 0;
+            const last = ci === shown.length - 1;
+            return (
+              <ColumnShell
+                key={col.status.id}
+                col={col}
+                ariaLabel={m.columnLabel(col.status.name, col.cards.length)}
+              >
+                <h2>
+                  <span
+                    className="color-swatch"
+                    style={{ background: color.tag }}
+                    aria-hidden="true"
+                  />
+                  {col.status.isDone ? <span aria-hidden="true">✓</span> : null}
+                  <bdi>{col.status.name}</bdi>
+                  <span>（{col.cards.length}）</span>
+                  {writableRole ? (
+                    <Button
+                      size="compact-sm"
+                      variant="subtle"
+                      ml="auto"
+                      aria-label={m.addTo(col.status.name)}
+                      onClick={() =>
+                        create({
+                          statusId: col.status.id,
+                          projectId:
+                            filters.projects.length === 1 ? filters.projects[0] : undefined,
+                        })
+                      }
+                    >
+                      ＋
+                    </Button>
+                  ) : null}
+                </h2>
+                <ColumnCards col={col}>
+                  {col.cards.length === 0 ? (
+                    <li className="kanban-empty">{m.columnEmpty}</li>
+                  ) : null}
+                  {col.cards.map((card, i) => {
+                    const due = dueOf(card.plannedEndDate, today, soonDays, col.status.isDone);
+                    const movable = canMove(card) && !busyIds.has(card.id);
+                    const archived = isArchivedProject(card.project);
+                    const prev = shown[ci - 1]?.status.name ?? '';
+                    const nextName = shown[ci + 1]?.status.name ?? '';
+                    const archivedReason = archived ? m.archivedReason : undefined;
+                    return (
+                      <SortableCard
+                        key={card.id}
+                        id={card.id}
+                        draggable={dragEnabled && movable}
+                        focusable={dragEnabled && canMove(card)}
+                        color={color}
+                        className={
+                          due ? (due.kind === 'overdue' ? 'card-overdue' : 'card-soon') : ''
+                        }
+                        ariaLabel={m.cardLabel(card.name, col.status.name, card.project.name)}
+                      >
+                        <CardBody card={card} color={color} today={today} due={due} />
+                        <div className="kanban-actions">
+                          {writableRole ? (
+                            <Button
+                              size={phone ? 'md' : 'compact-sm'}
+                              variant="default"
+                              aria-label={m.back(card.name, prev)}
+                              disabled={first || !movable}
+                              title={archivedReason}
+                              onClick={() => stepColumn(card, -1)}
+                            >
+                              ◀
+                            </Button>
+                          ) : null}
+                          <Button
+                            size={phone ? 'md' : 'compact-sm'}
+                            variant="subtle"
+                            aria-label={`${writableRole ? m.edit : m.detail}：${card.name}`}
+                            onClick={() => open(card.id)}
+                          >
+                            {writableRole ? m.edit : m.detail}
+                          </Button>
+                          {writableRole ? (
+                            <Button
+                              size={phone ? 'md' : 'compact-sm'}
+                              variant="default"
+                              aria-label={m.forward(card.name, nextName)}
+                              disabled={last || !movable}
+                              title={archivedReason}
+                              onClick={() => stepColumn(card, 1)}
+                            >
+                              ▶
+                            </Button>
+                          ) : null}
+                          {writableRole ? (
+                            <Menu withinPortal position="bottom-end" disabled={!movable}>
+                              <Menu.Target>
+                                <Button
+                                  size={phone ? 'md' : 'compact-sm'}
+                                  variant="subtle"
+                                  aria-label={m.more(card.name)}
+                                  disabled={!movable}
+                                >
+                                  ⋮
+                                </Button>
+                              </Menu.Target>
+                              <Menu.Dropdown>
+                                <Menu.Item onClick={() => setPicker(card)}>
+                                  {m.pickStatus}
+                                </Menu.Item>
+                                {!phone ? (
+                                  <>
+                                    <Menu.Item
+                                      disabled={i === 0}
+                                      onClick={() => moveWithin(card, 'top')}
+                                    >
+                                      {m.toTop}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      disabled={i === 0}
+                                      onClick={() => moveWithin(card, 'up')}
+                                    >
+                                      {m.up}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      disabled={i === col.cards.length - 1}
+                                      onClick={() => moveWithin(card, 'down')}
+                                    >
+                                      {m.down}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      disabled={i === col.cards.length - 1}
+                                      onClick={() => moveWithin(card, 'bottom')}
+                                    >
+                                      {m.toBottom}
+                                    </Menu.Item>
+                                  </>
+                                ) : null}
+                              </Menu.Dropdown>
+                            </Menu>
+                          ) : null}
+                        </div>
+                      </SortableCard>
+                    );
+                  })}
+                </ColumnCards>
+              </ColumnShell>
+            );
+          })}
+        </div>
+        <DragOverlay>
+          {activeCard && activeCol !== undefined ? (
+            <div
+              className="kanban-card card-overlay"
+              style={{ background: colorOf(activeCol).bg }}
+              aria-hidden="true"
+            >
+              <CardBody
+                card={activeCard}
+                color={colorOf(activeCol)}
+                today={today}
+                due={dueOf(
+                  activeCard.plannedEndDate,
+                  today,
+                  soonDays,
+                  shown[activeCol]?.status.isDone ?? false,
+                )}
+              />
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+
+      <Modal
+        opened={picker !== null}
+        onClose={() => setPicker(null)}
+        title={tm.menu.title}
+        centered
+      >
+        <ul className="plain-list">
+          {columns.map((c, i) => {
+            const card = picker;
+            const isCurrent = card ? findCard(columns, card.id)?.col === i : false;
+            return (
+              <li key={c.status.id}>
+                <Button
+                  variant="subtle"
+                  fullWidth
+                  justify="flex-start"
+                  size="md"
+                  onClick={() => {
+                    setPicker(null);
+                    if (card && !isCurrent) void commitMove(card.id, i, c.cards.length);
+                  }}
+                >
+                  <StatusChoice
+                    status={{ ...c.status, version: 0 }}
+                    current={isCurrent}
+                    color={colorOf(i)}
+                  />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      </Modal>
+
+      {conflict ? (
+        <ConflictDialog
+          conflict={conflict.error.conflict}
+          what={tm.conflict.what}
+          operation={conflict.operation}
+          onReload={reload}
+          onClose={() => setConflict(null)}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+/** 列（置き場）。空の列・列の末尾へ置けるように、列全体を droppable にする */
+function ColumnShell({
+  col,
+  ariaLabel,
+  children,
+}: {
+  col: KanbanColumn;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: columnDroppableId(col.status.id) });
+  return (
+    <section
+      ref={setNodeRef}
+      className={isOver ? 'kanban-col drag-over' : 'kanban-col'}
+      aria-label={ariaLabel}
+      data-column={col.status.id}
+    >
+      {children}
+    </section>
+  );
+}
+
+function ColumnCards({ col, children }: { col: KanbanColumn; children: ReactNode }) {
+  return (
+    <SortableContext items={col.cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+      <ul className="kanban-cards">{children}</ul>
+    </SortableContext>
+  );
+}
+
+/**
+ * カード1枚（つかめる要素）。`draggable` でないカード（権限なし・アーカイブ中・実行中）は、つかめない。
+ * 一覧の構造（listitem）を保つため、dnd-kit の `role`・`aria-pressed` は付けず、操作の案内
+ * （`aria-describedby`）と `aria-roledescription` だけを使う。
+ */
+function SortableCard({
+  id,
+  draggable,
+  focusable,
+  color,
+  className,
+  ariaLabel,
+  children,
+}: {
+  id: string;
+  draggable: boolean;
+  focusable: boolean;
+  color: Color;
+  className: string;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const {
+    setNodeRef,
+    setActivatorNodeRef,
+    attributes,
+    listeners,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled: !draggable });
+  const style: CSSProperties = {
+    background: color.bg,
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+  return (
+    <li
+      ref={(el) => {
+        setNodeRef(el);
+        setActivatorNodeRef(el);
+      }}
+      className={['kanban-card', className, isDragging ? 'card-dragging' : '']
+        .filter(Boolean)
+        .join(' ')}
+      style={style}
+      data-card-id={id}
+      aria-label={ariaLabel}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={focusable ? 0 : undefined}
+      aria-roledescription={draggable ? attributes['aria-roledescription'] : undefined}
+      aria-describedby={draggable ? attributes['aria-describedby'] : undefined}
+      {...(draggable ? listeners : {})}
+    >
+      {children}
+    </li>
+  );
+}
+
+/** カードの中身（ドラッグ中の見た目〔DragOverlay〕と共通） */
+function CardBody({
+  card,
+  color,
+  today,
+  due,
+}: {
+  card: KanbanCard;
+  color: Color;
+  today: string;
+  due: ReturnType<typeof dueOf>;
+}) {
+  return (
+    <>
+      <div>
+        {card.category ? (
+          <span
+            className="status-badge"
+            style={{
+              background: color.tag,
+              color: color.tagInk,
+              padding: '0 6px',
+              borderRadius: 4,
+            }}
+          >
+            <bdi>{card.category.name}</bdi>
+          </span>
+        ) : (
+          '—'
+        )}{' '}
+        <strong>
+          <bdi>{card.project.name}</bdi>
+        </strong>
+      </div>
+      <div>
+        <bdi>{card.name}</bdi>
+      </div>
+      <DueBadge due={due} />
+      <dl>
+        <div>
+          <dt>{m.labels.endDate}</dt>
+          <dd>{formatShortDate(card.plannedEndDate, today)}</dd>
+        </div>
+        <div>
+          <dt>{m.labels.plannedHours}</dt>
+          <dd>{formatHours(card.plannedHours)}</dd>
+        </div>
+        <div>
+          <dt>{m.labels.plannedAssignee}</dt>
+          <dd>
+            <UserName user={card.plannedAssignee} />
+          </dd>
+        </div>
+        <div>
+          <dt>{m.labels.actualAssignee}</dt>
+          <dd>
+            <UserName user={card.actualAssignee} />
+          </dd>
+        </div>
+        <div>
+          <dt>{m.labels.actualHours}</dt>
+          <dd>{formatHours(card.actualHours)}</dd>
+        </div>
+        <div>
+          <dt>{m.labels.variance}</dt>
+          <dd>
+            <Variance value={card.hoursVariance} />
+          </dd>
+        </div>
+      </dl>
+      <Group gap="xs" wrap="nowrap">
+        <Text size="xs" component="span">
+          {m.labels.progress} {card.progress}%
+        </Text>
+        <Progress value={card.progress} aria-hidden="true" style={{ flex: 1 }} />
+      </Group>
+    </>
+  );
 }

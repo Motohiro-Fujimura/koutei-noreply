@@ -111,3 +111,18 @@ export type {
   Status as SettingStatus,
   UserRef,
 } from '@app/shared';
+
+/**
+ * ---- インクリメント3（タスクとビュー）の型・規則 ----
+ * 応答の形・予実差異・期限の判定は `@app/shared` のものを使う（API 2.2・4.4・4.5。実装メモ W3-1・W3-2）。
+ */
+export type {
+  KanbanCard,
+  KanbanColumn,
+  KanbanResponse,
+  StatusRef,
+  Task,
+  TaskListItem,
+  TaskListResponse,
+} from '@app/shared';
+export { dueState, hoursVariance } from '@app/shared';

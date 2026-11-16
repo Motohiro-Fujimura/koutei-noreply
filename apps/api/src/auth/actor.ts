@@ -16,3 +16,18 @@ export async function assertActorStillAdmin(db: Db, auth: AuthContext): Promise<
     throw new AppError('FORBIDDEN');
   }
 }
+
+/**
+ * 書き込みのトランザクションの最初に、実行者が今も書き込める利用者（有効で、担当者か管理者）かを確かめ直す。
+ * タスクの登録・編集・移動は、管理者と担当者ができる（閲覧者は×）。ガードの判定の後に降格・無効化・匿名化が
+ * 確定していれば、直列化のロックの中で読み直すので、後の要求は 403 になる（assertActorStillAdmin と同じ考え方）。
+ */
+export async function assertActorStillWriter(db: Db, auth: AuthContext): Promise<void> {
+  const actor = await db.user.findUnique({
+    where: { id: auth.user.id },
+    select: { role: true, isActive: true, anonymizedAt: true },
+  });
+  if (actor === null || actor.role === 'viewer' || !actor.isActive || actor.anonymizedAt !== null) {
+    throw new AppError('FORBIDDEN');
+  }
+}

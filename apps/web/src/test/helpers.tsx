@@ -89,6 +89,8 @@ export function renderApp(path: InitialEntry) {
 export interface RecordedRequest {
   method: string;
   path: string;
+  /** クエリ文字列（繰り返しの名前は getAll で取る） */
+  query: URLSearchParams;
   body: unknown;
   headers: Headers;
 }
@@ -109,7 +111,13 @@ export function stubApi(routes: Record<string, ApiHandler>) {
     const method = (init?.method ?? 'GET').toUpperCase();
     let body: unknown;
     if (typeof init?.body === 'string') body = JSON.parse(init.body);
-    const req: RecordedRequest = { method, path, body, headers: new Headers(init?.headers) };
+    const req: RecordedRequest = {
+      method,
+      path,
+      query: url.searchParams,
+      body,
+      headers: new Headers(init?.headers),
+    };
     requests.push(req);
     const handler = routes[`${method} ${path}`];
     if (!handler) {

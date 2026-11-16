@@ -267,7 +267,8 @@ export const bulkStatusRowSchema = z
     id: uuidSchema.optional(),
     version: versionSchema.optional(),
     name: requiredText({ max: MAX_LENGTH.statusName }),
-    isDone: z.boolean({ error: 'INVALID_TYPE' }).optional().default(false),
+    // 省略は許さない（設計 v0.11。RV2-017(c)）：完了扱いの指定漏れを黙って false にしない。
+    isDone: z.boolean({ error: typeError }),
   })
   .superRefine(checkBulkRowIdentity);
 export type BulkStatusRow = z.infer<typeof bulkStatusRowSchema>;

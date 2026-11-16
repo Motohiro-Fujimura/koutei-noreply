@@ -292,11 +292,13 @@ describe('不可視・双方向制御の文字（SEC-069）', () => {
   ];
   const MARKS = ['\u200E', '\u200F', '\u061C'];
   const ZERO_WIDTH = ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF'];
+  /** SEC-085：見えない結合文字・点字の空白（1行の項目だけ拒否）。 */
+  const INVISIBLE = ['͏', '឴', '឵', '⠀'];
   const SEPARATORS = ['\u2028', '\u2029'];
   const singleLine = [requiredText({ max: 20 }), optionalText({ max: 20 }), displayNameSchema];
 
   it.each(
-    [...BIDI, ...MARKS, ...ZERO_WIDTH, ...SEPARATORS].map((c) => [
+    [...BIDI, ...MARKS, ...ZERO_WIDTH, ...SEPARATORS, ...INVISIBLE].map((c) => [
       c.codePointAt(0)?.toString(16),
       c,
     ]),
@@ -319,8 +321,51 @@ describe('不可視・双方向制御の文字（SEC-069）', () => {
     }
   });
 
+  // SEC-078：書式文字（Cf）すべてと、空白に見えるハングルの埋め字は、1行の項目で拒否する。
+  // 不可視の文字をソースに直接書かないよう、コードポイントから作る。
+  const cp = (...codes: number[]): string[] => codes.map((c) => String.fromCodePoint(c));
+  const OTHER_FORMAT = cp(0x00ad, 0x180e, 0x206a, 0x206f, 0xfff9, 0xfffb, 0xe0001, 0xe0041);
+  const HANGUL_FILLERS = cp(0x115f, 0x1160, 0x3164, 0xffa0);
+  const TAGS = cp(0xe0000, 0xe0001, 0xe0041, 0xe007f);
+
+  it.each([...OTHER_FORMAT, ...HANGUL_FILLERS].map((c) => [c.codePointAt(0)?.toString(16), c]))(
+    '1行の項目は U+%s（その他の書式文字・ハングルの埋め字）を INVALID_FORMAT にする（SEC-078）',
+    (_code, ch) => {
+      for (const schema of singleLine) {
+        expect(firstCode(schema, `a${ch}b`)).toBe('INVALID_FORMAT');
+      }
+    },
+  );
+
+  it('ZWJ を含む組み合わせの絵文字（家族）の名前は、1行の項目では保存できない（設計 v0.10 の副作用）', () => {
+    const zwj = String.fromCodePoint(0x200d);
+    const family = ['👨', '👩', '👧'].join(zwj);
+    expect(firstCode(requiredText({ max: 20 }), family)).toBe('INVALID_FORMAT');
+  });
+
+  it('複数行の項目はタグ文字（U+E0000〜E007F）を拒否し、範囲の外（U+E0080・U+DFFFF）は通す（SEC-078）', () => {
+    const multi = [
+      requiredText({ max: 20, multiline: true }),
+      optionalText({ max: 20, multiline: true }),
+    ];
+    for (const ch of TAGS) {
+      for (const schema of multi) expect(firstCode(schema, `a${ch}b`)).toBe('INVALID_FORMAT');
+      expect(FORBIDDEN_CHARS_MULTILINE.test(ch)).toBe(true);
+    }
+    for (const ch of cp(0xe0080, 0xdffff)) {
+      for (const schema of multi) expect(firstCode(schema, `a${ch}b`)).toBeUndefined();
+    }
+  });
+
   it('通常の日本語・絵文字・結合文字・ZWJ なしの文字は通る', () => {
     expect(requiredText({ max: 20 }).parse('設計 ①〜③ 👍')).toBe('設計 ①〜③ 👍');
+  });
+
+  it('異体字セレクタ（IVS・絵文字）は拒否しない（SEC-085）', () => {
+    for (const text of ['葛󠄀城', '辻︀', '❤️', '#️⃣']) {
+      expect(requiredText({ max: 20 }).parse(text)).toBe(text);
+      expect(FORBIDDEN_CHARS_SINGLE_LINE.test(text)).toBe(false);
+    }
   });
 
   it('共有の文字集合を CSV の取り込みでも使える（1行の集合は複数行の集合を含む）', () => {
@@ -328,7 +373,7 @@ describe('不可視・双方向制御の文字（SEC-069）', () => {
       expect(FORBIDDEN_CHARS_MULTILINE.test(ch)).toBe(true);
       expect(FORBIDDEN_CHARS_SINGLE_LINE.test(ch)).toBe(true);
     }
-    for (const ch of [...MARKS, ...ZERO_WIDTH]) {
+    for (const ch of [...MARKS, ...ZERO_WIDTH, ...INVISIBLE]) {
       expect(FORBIDDEN_CHARS_MULTILINE.test(ch)).toBe(false);
       expect(FORBIDDEN_CHARS_SINGLE_LINE.test(ch)).toBe(true);
     }

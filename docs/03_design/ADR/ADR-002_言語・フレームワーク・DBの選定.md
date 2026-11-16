@@ -3,6 +3,7 @@
 - 日付：2026-11-14
 - 状態：承認（2026-11-14、発注者）
 - 更新：2026-11-14 クラウドを AWS に変更（ADR-001、発注者の指示）。DB の提供サービスを Amazon RDS for PostgreSQL 17 に直した。言語・フレームワーク・DB の結論は変わらない
+- 更新：2026-11-16 画面の依存の版を記録（PMO の決定。発注者の一任により、発注者に代わって決定。`設計整合性チェック.md` 17章）：dnd-kit は `@dnd-kit/core` 6.3.1・`@dnd-kit/sortable` 10.0.0・`@dnd-kit/utilities` 3.2.2、TanStack Virtual は `@tanstack/react-virtual` 3.x。いずれも版固定（範囲指定をしない）。かんばんの順序キーに使う `fractional-indexing` 4.0.0（API 側。CC0-1.0、版固定。詳細設計 データ編 2.9）も同じ扱い。決定の内容は変わらない
 
 ## 背景
 
@@ -28,7 +29,7 @@
 |------|------|------|
 | 言語 | TypeScript（strict） | 画面・サーバー・共有パッケージすべて |
 | 実行環境 | Node.js 24 LTS（コンテナのベースイメージで固定、ARM64） | ECS on Fargate でコンテナとして動かす。クラウドの組み込みランタイムの提供時期に左右されない |
-| 画面 | React 19 ＋ Vite、React Router、TanStack Query（取得・キャッシュ・定期再取得）、Mantine（UI 部品・日付入力）、TanStack Table / TanStack Virtual（一覧の並べ替え・大量行の表示）、dnd-kit（かんばんのドラッグ） | ガントチャートの部品は ADR-008 |
+| 画面 | React 19 ＋ Vite、React Router、TanStack Query（取得・キャッシュ・定期再取得）、Mantine（UI 部品・日付入力）、TanStack Table / TanStack Virtual（一覧の並べ替え・大量行の表示。仮想スクロールは `@tanstack/react-virtual` 3.x、版固定）、dnd-kit（かんばんのドラッグ。`@dnd-kit/core` 6.3.1・`@dnd-kit/sortable` 10.0.0・`@dnd-kit/utilities` 3.2.2、版固定） | ガントチャートの部品は ADR-008 |
 | サーバー | Fastify ＋ zod（入力検査）＋ OpenAPI 自動生成 | API の方式は ADR-009 |
 | ORM・マイグレーション | Prisma（Prisma Migrate） | 楽観ロックの条件付き更新と一括登録は必要に応じて SQL を直接書く |
 | DB | PostgreSQL 17（Amazon RDS for PostgreSQL、Multi-AZ。ADR-001・ADR-004） | |
@@ -48,4 +49,4 @@
 
 - 依存パッケージの脆弱性は、CI での検査と Dependabot による更新提案で継続的に対応する（ADR-006）。
 - 主要ライブラリの版は制作開始時に最新の安定版に固定し、`src/` の lockfile で管理する。版を上げるときは保守時間帯に適用する（NFR-023）。
-- UI 部品・ドラッグ部品はすべて MIT など商用利用できるライセンスのものに限る。採用前に tech-writer が利用ライブラリのライセンス一覧を作る。
+- UI 部品・ドラッグ部品はすべて MIT など商用利用できるライセンスのものに限る（dnd-kit・TanStack Virtual は MIT。`fractional-indexing` は CC0-1.0）。採用前に tech-writer が利用ライブラリのライセンス一覧を作る。

@@ -43,7 +43,7 @@ export function deferInput<T>(schema: ZodType<T>, value: unknown): () => T {
 
 /** 版番号の不一致の本文に載せる、最後に更新した人・日時・現在の内容（API 2.5）。 */
 export interface ConflictSource {
-  resource: 'project' | 'process' | 'status' | 'category' | 'setting' | 'notice';
+  resource: 'project' | 'process' | 'status' | 'category' | 'setting' | 'notice' | 'task';
   id: string;
   deleted: boolean;
   currentVersion: number;

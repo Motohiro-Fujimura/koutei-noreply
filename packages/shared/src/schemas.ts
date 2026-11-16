@@ -22,18 +22,30 @@ const typeError = (iss: { input?: unknown }): FieldErrorCode =>
 const CONTROL_CHARS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
 /**
- * 見た目を偽れる不可視・双方向制御の文字（SEC-069）。CSV の取り込み（TEXT_INVALID_CHAR）も同じ集合を使う。
+ * 見た目を偽れる不可視・双方向制御の文字（SEC-069・SEC-078）。CSV の取り込み（TEXT_INVALID_CHAR）も同じ集合を使う。
  *  - U+202A〜202E（双方向の埋め込み・上書き）と U+2066〜2069（分離）：文字の並びの見た目だけを入れ替えられる
  *  - U+2028・U+2029：行・段落の区切り（LF にそろわず、1行の項目や表示を崩す）
- * 複数行の項目（お知らせの本文・説明）は、この集合だけを拒否する。
+ *  - U+E0000〜E007F（タグ文字。見えない英字として文を隠せる。SEC-078）
+ * 複数行の項目（お知らせの本文・説明・タスクのメモ）は、この集合だけを拒否する。
+ * 正規表現は u フラグつき・g フラグなし（test の lastIndex の持ち越しを避ける）。
  */
-export const FORBIDDEN_CHARS_MULTILINE = /[\u202A-\u202E\u2066-\u2069\u2028\u2029]/;
+export const FORBIDDEN_CHARS_MULTILINE =
+  /[\u202A-\u202E\u2066-\u2069\u2028\u2029\u{E0000}-\u{E007F}]/u;
 /**
- * 1行の項目で拒否する集合：上の集合に加え、方向のマーク（U+200E・200F・061C）とゼロ幅の文字
- * （U+200B〜200D・2060・FEFF。同じに見える別名を作れる）。前後の FEFF は trim で先に除かれる。
+ * 1行の項目で拒否する集合（SEC-069・SEC-078）：上の集合に加え、
+ *  - Unicode の書式文字（\p{Cf}）すべて（方向のマーク U+200E・200F・061C、ゼロ幅の U+200B〜200D・2060・FEFF、
+ *    ソフトハイフン U+00AD、U+180E、U+206A〜206F、U+FFF9〜FFFB など。同じに見える別名を作れる）。
+ *    ZWJ・ZWNJ（U+200D・200C）も拒否する：除く理由がない（設計 v0.10 の副作用として、組み合わせの絵文字・
+ *    ペルシア語などの ZWNJ を含む名前は保存できないことを PMO が受け入れ済み）。
+ *  - ハングルの埋め字 U+115F・U+1160・U+3164・U+FFA0（空白に見えるが書式文字ではない）
+ *  - 見えない結合文字 U+034F（CGJ）・U+17B4・U+17B5（クメール）と、点字の空白 U+2800（SEC-085）
+ *  異体字セレクタ（U+FE00〜FE0F・U+E0100〜E01EF）は拒否しない：人名の異体字（IVS）・絵文字で正しく使われる。
+ * 前後の FEFF は trim で先に除かれる。
  */
 export const FORBIDDEN_CHARS_SINGLE_LINE =
-  /[\u202A-\u202E\u2066-\u2069\u2028\u2029\u200E\u200F\u061C\u200B-\u200D\u2060\uFEFF]/;
+  // \u7D50\u5408\u6587\u5B57\uFF08U+034F\u30FB17B4\u30FB17B5\uFF09\u306F\u6587\u5B57\u30AF\u30E9\u30B9\u306B\u5165\u308C\u308B\u3068 lint\uFF08no-misleading-character-class\uFF09\u304C\u8AA4\u8AAD\u3092\u7591\u3046\u306E\u3067\u3001
+  // \u9078\u629E\u80A2\u3068\u3057\u3066\u5225\u306B\u66F8\u304F\u3002
+  /[\p{Cf}\u2028\u2029\u115F\u1160\u2800\u3164\uFFA0\u{E0000}-\u{E007F}]|\u034F|\u17B4|\u17B5/u;
 
 /** 制御文字・不可視文字を含むか（複数行かどうかで集合が変わる）。 */
 function hasForbiddenChars(s: string, multiline: boolean): boolean {
@@ -260,16 +272,23 @@ export function passwordShapeIssues(password: string, loginId?: string): FieldEr
   return issues;
 }
 
-/** 一覧 API のページング（API 2.3）。クエリ文字列の数値を受ける。 */
-export function pageQuerySchema(opts: { defaultLimit: number; maxLimit: number }) {
+/**
+ * 一覧 API のページング（API 2.3）。クエリ文字列の数値を受ける。
+ * ここは項目（limit・offset）だけで、ほかの項目と合わせた strictObject を作るときに使う。
+ */
+export function pageQuerySchemaParts(opts: { defaultLimit: number; maxLimit: number }) {
   const intFrom = (min: number, max: number) =>
     z
       .string({ error: 'INVALID_TYPE' })
       .regex(/^\d+$/, { error: 'INVALID_FORMAT' })
       .transform(Number)
       .pipe(z.number().min(min, { error: 'OUT_OF_RANGE' }).max(max, { error: 'OUT_OF_RANGE' }));
-  return z.strictObject({
+  return {
     limit: intFrom(1, opts.maxLimit).optional().default(opts.defaultLimit),
     offset: intFrom(0, 1_000_000).optional().default(0),
-  });
+  };
+}
+
+export function pageQuerySchema(opts: { defaultLimit: number; maxLimit: number }) {
+  return z.strictObject(pageQuerySchemaParts(opts));
 }

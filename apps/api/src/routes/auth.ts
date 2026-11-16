@@ -64,14 +64,8 @@ import {
   reserveAttempt,
   type ThrottleStatus,
 } from '../auth/throttle.js';
+import { policyFor } from '../auth/permission-policy.js';
 import { buildOtpauthUri, generateTotpSecret, matchTotp } from '../auth/totp.js';
-
-const ALL_STATES = [
-  'ok',
-  'mfa_verification_required',
-  'password_change_required',
-  'mfa_enrollment_required',
-] as const;
 
 /** 呼び出し側（ルート）が必ず持つ認証済みの文脈。ガードが入れる。 */
 function authOf(req: FastifyRequest): AuthContext {
@@ -271,7 +265,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
   }
 
   // ---- #1 POST /auth/login ----
-  app.post('/auth/login', { config: { policy: { mode: 'public' } } }, async (req, reply) => {
+  app.post('/auth/login', { config: { policy: policyFor(1) } }, async (req, reply) => {
     const body = parseInput(loginRequestSchema, req.body ?? {});
     const key = loginKey(body.loginId);
     const now = s.now();
@@ -416,116 +410,164 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
   });
 
   // ---- #2 POST /auth/logout ----
-  app.post(
-    '/auth/logout',
-    { config: { policy: { mode: 'optional', states: ALL_STATES, activity: 'none' } } },
-    async (req, reply) => {
-      const auth = req.auth;
-      if (auth !== undefined) {
-        await prisma.$transaction(async (tx) => {
-          await deleteSession(tx, auth.session.idHash);
-          await writeAudit(tx, auditCtx(req), {
-            action: 'auth.logout',
-            result: 'success',
-            actorUserId: auth.user.id,
-            targetType: 'user',
-            targetId: auth.user.id,
-          });
+  app.post('/auth/logout', { config: { policy: policyFor(2) } }, async (req, reply) => {
+    const auth = req.auth;
+    if (auth !== undefined) {
+      await prisma.$transaction(async (tx) => {
+        await deleteSession(tx, auth.session.idHash);
+        await writeAudit(tx, auditCtx(req), {
+          action: 'auth.logout',
+          result: 'success',
+          actorUserId: auth.user.id,
+          targetType: 'user',
+          targetId: auth.user.id,
         });
-      }
-      return reply.header('set-cookie', clearSessionCookieValue()).code(204).send();
-    },
-  );
+      });
+    }
+    return reply.header('set-cookie', clearSessionCookieValue()).code(204).send();
+  });
 
   // ---- #3 GET /auth/session ----
-  app.get(
-    '/auth/session',
-    { config: { policy: { mode: 'session', states: ALL_STATES, activity: 'always' } } },
-    async (req) => {
-      const { user, session, state } = authOf(req);
-      return toSessionDto({ user, session, state, cursor: await readCursor(prisma) });
-    },
-  );
+  app.get('/auth/session', { config: { policy: policyFor(3) } }, async (req) => {
+    const { user, session, state } = authOf(req);
+    return toSessionDto({ user, session, state, cursor: await readCursor(prisma) });
+  });
 
   // ---- #4 POST /auth/password ----
-  app.post(
-    '/auth/password',
-    {
-      config: {
-        policy: { mode: 'session', states: ['password_change_required', 'ok'] },
-      },
-    },
-    async (req, reply) => {
-      const auth = authOf(req);
-      const body = parseInput(changePasswordRequestSchema, req.body ?? {});
+  app.post('/auth/password', { config: { policy: policyFor(4) } }, async (req, reply) => {
+    const auth = authOf(req);
+    const body = parseInput(changePasswordRequestSchema, req.body ?? {});
+    return withAttempt(req, auth.user, async (attempt) => {
+      const row = await prisma.user.findUniqueOrThrow({
+        where: { id: auth.user.id },
+        select: { passwordHash: true },
+      });
+      const currentOk = await s.hasher.verify(row.passwordHash, body.currentPassword);
+      if (!currentOk) {
+        // 失敗回数に数える。401 にしないのは、画面がログイン画面へ戻らないため（API 2.6）。
+        return failCredential(req, reply, auth, attempt, {
+          action: 'auth.password.change',
+          reason: 'bad_current_password',
+          error: 'CURRENT_PASSWORD_INCORRECT',
+        });
+      }
+
+      try {
+        await s.passwordPolicy.assertAcceptable({
+          field: 'newPassword',
+          password: body.newPassword,
+          loginId: auth.user.loginId,
+          currentPassword: body.currentPassword,
+        });
+      } catch (err) {
+        await writeAudit(prisma, auditCtx(req), {
+          action: 'auth.password.change',
+          result: 'failure',
+          actorUserId: auth.user.id,
+          targetType: 'user',
+          targetId: auth.user.id,
+          reasonCode: 'policy',
+        });
+        await releaseAttempt(req, attempt); // 規則違反は失敗回数に数えない（明示して返す）
+        throw err;
+      }
+
+      const newHash = await s.hasher.hash(body.newPassword); // 重い計算はトランザクションの外
+      const now = s.now();
+      const updatedUser: AuthUser = {
+        ...auth.user,
+        mustChangePassword: false,
+        initialPasswordExpiresAt: null,
+      };
+      const outcome = await prisma.$transaction(async (tx) => {
+        // 確認から成功までの間にロックされた要求は、成功にしない（SEC-053③）。
+        const locked = await lockedForSuccess(tx, attempt.key);
+        if (locked.locked) return { kind: 'locked' as const, locked };
+        await finishAttempt(tx, attempt, auth.user.role !== 'admin' ? 'clear' : 'refund');
+        await tx.user.update({
+          where: { id: auth.user.id },
+          data: {
+            passwordHash: newHash,
+            mustChangePassword: false,
+            initialPasswordExpiresAt: null,
+            passwordChangedAt: now,
+            updatedAt: now,
+          },
+        });
+        // 同じ利用者の他のセッションはすべて削除し、この端末だけ新しいセッションにする（ADR-003）。
+        await deleteUserSessions(tx, auth.user.id);
+        const c = await insertSession(tx, {
+          userId: auth.user.id,
+          now,
+          absoluteExpiresAt: auth.session.absoluteExpiresAt,
+          mfaVerifiedAt: auth.session.mfaVerifiedAt,
+          reauthAt: auth.session.reauthAt,
+        });
+        await writeAudit(tx, auditCtx(req), {
+          action: 'auth.password.change',
+          result: 'success',
+          actorUserId: auth.user.id,
+          targetType: 'user',
+          targetId: auth.user.id,
+        });
+        return { kind: 'ok' as const, created: c };
+      });
+      attempt.settled = true;
+      if (outcome.kind === 'locked') {
+        return rejectLockedAtSuccess(req, auth, 'auth.password.change', outcome.locked);
+      }
+      return respondWithSession(reply, { user: updatedUser, created: outcome.created });
+    });
+  });
+
+  // ---- #5 POST /auth/mfa/verify ----
+  app.post('/auth/mfa/verify', { config: { policy: policyFor(5) } }, async (req, reply) => {
+    const auth = authOf(req);
+    return gated(auth, async () => {
+      const body = parseInput(totpCodeRequestSchema, req.body ?? {});
       return withAttempt(req, auth.user, async (attempt) => {
+        const now = s.now();
         const row = await prisma.user.findUniqueOrThrow({
           where: { id: auth.user.id },
-          select: { passwordHash: true },
+          select: { totpSecretEnc: true },
         });
-        const currentOk = await s.hasher.verify(row.passwordHash, body.currentPassword);
-        if (!currentOk) {
-          // 失敗回数に数える。401 にしないのは、画面がログイン画面へ戻らないため（API 2.6）。
-          return failCredential(req, reply, auth, attempt, {
-            action: 'auth.password.change',
-            reason: 'bad_current_password',
-            error: 'CURRENT_PASSWORD_INCORRECT',
+        const checked = checkStoredTotp(auth.user.id, row.totpSecretEnc, body.code, now.getTime());
+        const step = checked.step;
+        const fail = (reason: string) =>
+          failCredential(req, reply, auth, attempt, {
+            action: 'auth.mfa.verify',
+            reason,
+            error: 'MFA_CODE_INVALID',
           });
-        }
+        if (step === null) return fail('mfa_invalid');
 
-        try {
-          await s.passwordPolicy.assertAcceptable({
-            field: 'newPassword',
-            password: body.newPassword,
-            loginId: auth.user.loginId,
-            currentPassword: body.currentPassword,
-          });
-        } catch (err) {
-          await writeAudit(prisma, auditCtx(req), {
-            action: 'auth.password.change',
-            result: 'failure',
-            actorUserId: auth.user.id,
-            targetType: 'user',
-            targetId: auth.user.id,
-            reasonCode: 'policy',
-          });
-          await releaseAttempt(req, attempt); // 規則違反は失敗回数に数えない（明示して返す）
-          throw err;
-        }
-
-        const newHash = await s.hasher.hash(body.newPassword); // 重い計算はトランザクションの外
-        const now = s.now();
-        const updatedUser: AuthUser = {
-          ...auth.user,
-          mustChangePassword: false,
-          initialPasswordExpiresAt: null,
-        };
         const outcome = await prisma.$transaction(async (tx) => {
           // 確認から成功までの間にロックされた要求は、成功にしない（SEC-053③）。
           const locked = await lockedForSuccess(tx, attempt.key);
           if (locked.locked) return { kind: 'locked' as const, locked };
-          await finishAttempt(tx, attempt, auth.user.role !== 'admin' ? 'clear' : 'refund');
-          await tx.user.update({
-            where: { id: auth.user.id },
-            data: {
-              passwordHash: newHash,
-              mustChangePassword: false,
-              initialPasswordExpiresAt: null,
-              passwordChangedAt: now,
-              updatedAt: now,
+          // 受理した区間番号を条件付きで記録する。0行なら、同じか古い区間の再利用（同時の二重送信にも有効）。
+          const cas = await tx.user.updateMany({
+            where: {
+              id: auth.user.id,
+              totpEnrolledAt: { not: null },
+              OR: [{ totpLastStep: null }, { totpLastStep: { lt: BigInt(step) } }],
+              ...checked.guard,
             },
+            data: { totpLastStep: BigInt(step), ...checked.upgrade },
           });
-          // 同じ利用者の他のセッションはすべて削除し、この端末だけ新しいセッションにする（ADR-003）。
-          await deleteUserSessions(tx, auth.user.id);
+          if (cas.count === 0) return { kind: 'reused' as const };
+          await deleteSession(tx, auth.session.idHash);
+          await finishAttempt(tx, attempt, 'clear');
           const c = await insertSession(tx, {
             userId: auth.user.id,
             now,
             absoluteExpiresAt: auth.session.absoluteExpiresAt,
-            mfaVerifiedAt: auth.session.mfaVerifiedAt,
-            reauthAt: auth.session.reauthAt,
+            mfaVerifiedAt: now,
+            // 確認の直後の5分間は、重要な管理操作で再入力を求めない（API 4.1 #64）。
+            reauthAt: now,
           });
           await writeAudit(tx, auditCtx(req), {
-            action: 'auth.password.change',
+            action: 'auth.mfa.verify',
             result: 'success',
             actorUserId: auth.user.id,
             targetType: 'user',
@@ -533,101 +575,20 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
           });
           return { kind: 'ok' as const, created: c };
         });
-        attempt.settled = true;
         if (outcome.kind === 'locked') {
-          return rejectLockedAtSuccess(req, auth, 'auth.password.change', outcome.locked);
+          return rejectLockedAtSuccess(req, auth, 'auth.mfa.verify', outcome.locked);
         }
-        return respondWithSession(reply, { user: updatedUser, created: outcome.created });
+        if (outcome.kind === 'reused') return fail('mfa_reused');
+        attempt.settled = true;
+        return respondWithSession(reply, { user: auth.user, created: outcome.created });
       });
-    },
-  );
-
-  // ---- #5 POST /auth/mfa/verify ----
-  app.post(
-    '/auth/mfa/verify',
-    {
-      config: {
-        policy: { mode: 'session', states: ['mfa_verification_required'], roles: ['admin'] },
-      },
-    },
-    async (req, reply) => {
-      const auth = authOf(req);
-      return gated(auth, async () => {
-        const body = parseInput(totpCodeRequestSchema, req.body ?? {});
-        return withAttempt(req, auth.user, async (attempt) => {
-          const now = s.now();
-          const row = await prisma.user.findUniqueOrThrow({
-            where: { id: auth.user.id },
-            select: { totpSecretEnc: true },
-          });
-          const checked = checkStoredTotp(
-            auth.user.id,
-            row.totpSecretEnc,
-            body.code,
-            now.getTime(),
-          );
-          const step = checked.step;
-          const fail = (reason: string) =>
-            failCredential(req, reply, auth, attempt, {
-              action: 'auth.mfa.verify',
-              reason,
-              error: 'MFA_CODE_INVALID',
-            });
-          if (step === null) return fail('mfa_invalid');
-
-          const outcome = await prisma.$transaction(async (tx) => {
-            // 確認から成功までの間にロックされた要求は、成功にしない（SEC-053③）。
-            const locked = await lockedForSuccess(tx, attempt.key);
-            if (locked.locked) return { kind: 'locked' as const, locked };
-            // 受理した区間番号を条件付きで記録する。0行なら、同じか古い区間の再利用（同時の二重送信にも有効）。
-            const cas = await tx.user.updateMany({
-              where: {
-                id: auth.user.id,
-                totpEnrolledAt: { not: null },
-                OR: [{ totpLastStep: null }, { totpLastStep: { lt: BigInt(step) } }],
-                ...checked.guard,
-              },
-              data: { totpLastStep: BigInt(step), ...checked.upgrade },
-            });
-            if (cas.count === 0) return { kind: 'reused' as const };
-            await deleteSession(tx, auth.session.idHash);
-            await finishAttempt(tx, attempt, 'clear');
-            const c = await insertSession(tx, {
-              userId: auth.user.id,
-              now,
-              absoluteExpiresAt: auth.session.absoluteExpiresAt,
-              mfaVerifiedAt: now,
-              // 確認の直後の5分間は、重要な管理操作で再入力を求めない（API 4.1 #64）。
-              reauthAt: now,
-            });
-            await writeAudit(tx, auditCtx(req), {
-              action: 'auth.mfa.verify',
-              result: 'success',
-              actorUserId: auth.user.id,
-              targetType: 'user',
-              targetId: auth.user.id,
-            });
-            return { kind: 'ok' as const, created: c };
-          });
-          if (outcome.kind === 'locked') {
-            return rejectLockedAtSuccess(req, auth, 'auth.mfa.verify', outcome.locked);
-          }
-          if (outcome.kind === 'reused') return fail('mfa_reused');
-          attempt.settled = true;
-          return respondWithSession(reply, { user: auth.user, created: outcome.created });
-        });
-      });
-    },
-  );
+    });
+  });
 
   // ---- #6 POST /auth/mfa/enroll ----
   app.post(
     '/auth/mfa/enroll',
-    {
-      config: {
-        policy: { mode: 'session', states: ['mfa_enrollment_required', 'ok'], roles: ['admin'] },
-      },
-    },
+    { config: { policy: policyFor(6) } },
     async (req, reply): Promise<MfaEnrollment> => {
       const auth = authOf(req);
       return gated(auth, async () => {
@@ -717,124 +678,116 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
   );
 
   // ---- #7 POST /auth/mfa/enroll/confirm ----
-  app.post(
-    '/auth/mfa/enroll/confirm',
-    {
-      config: {
-        policy: { mode: 'session', states: ['mfa_enrollment_required', 'ok'], roles: ['admin'] },
-      },
-    },
-    async (req, reply) => {
-      const auth = authOf(req);
-      return gated(auth, async () => {
-        const body = parseInput(totpCodeRequestSchema, req.body ?? {});
-        const early = await prisma.user.findUniqueOrThrow({
+  app.post('/auth/mfa/enroll/confirm', { config: { policy: policyFor(7) } }, async (req, reply) => {
+    const auth = authOf(req);
+    return gated(auth, async () => {
+      const body = parseInput(totpCodeRequestSchema, req.body ?? {});
+      const early = await prisma.user.findUniqueOrThrow({
+        where: { id: auth.user.id },
+        select: { totpEnrolledAt: true, totpSecretEnc: true },
+      });
+      if (early.totpEnrolledAt !== null) throw new AppError('MFA_ALREADY_ENROLLED');
+      if (early.totpSecretEnc === null) throw new AppError('MFA_ENROLLMENT_NOT_STARTED');
+      return withAttempt(req, auth.user, async (attempt) => {
+        const now = s.now();
+        // 確保の後に読み直す（確保の前に読んだ秘密を使わない）。
+        const row = await prisma.user.findUniqueOrThrow({
           where: { id: auth.user.id },
           select: { totpEnrolledAt: true, totpSecretEnc: true },
         });
-        if (early.totpEnrolledAt !== null) throw new AppError('MFA_ALREADY_ENROLLED');
-        if (early.totpSecretEnc === null) throw new AppError('MFA_ENROLLMENT_NOT_STARTED');
-        return withAttempt(req, auth.user, async (attempt) => {
-          const now = s.now();
-          // 確保の後に読み直す（確保の前に読んだ秘密を使わない）。
-          const row = await prisma.user.findUniqueOrThrow({
-            where: { id: auth.user.id },
-            select: { totpEnrolledAt: true, totpSecretEnc: true },
-          });
-          if (row.totpEnrolledAt !== null) throw new AppError('MFA_ALREADY_ENROLLED');
-          if (row.totpSecretEnc === null) throw new AppError('MFA_ENROLLMENT_NOT_STARTED');
+        if (row.totpEnrolledAt !== null) throw new AppError('MFA_ALREADY_ENROLLED');
+        if (row.totpSecretEnc === null) throw new AppError('MFA_ENROLLMENT_NOT_STARTED');
 
-          const step = matchTotp(
-            decryptSecret(auth.user.id, row.totpSecretEnc),
-            body.code,
-            now.getTime(),
-          );
-          const fail = (reason: string) =>
-            failCredential(req, reply, auth, attempt, {
-              action: 'auth.mfa.enroll',
-              reason,
-              error: 'MFA_CODE_INVALID',
-            });
-          if (step === null) return fail('mfa_invalid');
+        const step = matchTotp(
+          decryptSecret(auth.user.id, row.totpSecretEnc),
+          body.code,
+          now.getTime(),
+        );
+        const fail = (reason: string) =>
+          failCredential(req, reply, auth, attempt, {
+            action: 'auth.mfa.enroll',
+            reason,
+            error: 'MFA_CODE_INVALID',
+          });
+        if (step === null) return fail('mfa_invalid');
 
-          const outcome = await prisma.$transaction(async (tx) => {
-            const locked = await lockedForSuccess(tx, attempt.key);
-            if (locked.locked) return { kind: 'locked' as const, locked };
-            const cas = await tx.user.updateMany({
-              where: {
-                id: auth.user.id,
-                totpEnrolledAt: null,
-                // 登録コードがまだ残っていること（#6 のあとに初期化・失効で消えていたら登録させない。SEC-059）。
-                mfaEnrollCodeHash: { not: null },
-                OR: [{ totpLastStep: null }, { totpLastStep: { lt: BigInt(step) } }],
-              },
-              data: {
-                totpEnrolledAt: now,
-                totpLastStep: BigInt(step),
-                // 一回限り：登録の完了で登録コードを無効にする。
-                mfaEnrollCodeHash: null,
-                mfaEnrollCodeExpiresAt: null,
-                mfaEnrollCodeIssuedById: null,
-              },
-            });
-            if (cas.count === 0) {
-              // 理由を分ける：登録コードが消えていた（もう登録できない）か、同じ区間のコードの再利用か。
-              const current = await tx.user.findUnique({
-                where: { id: auth.user.id },
-                select: { mfaEnrollCodeHash: true, totpEnrolledAt: true },
-              });
-              return current !== null &&
-                current.mfaEnrollCodeHash === null &&
-                current.totpEnrolledAt === null
-                ? { kind: 'codeGone' as const }
-                : { kind: 'reused' as const };
-            }
-            await deleteSession(tx, auth.session.idHash);
-            await finishAttempt(tx, attempt, 'clear');
-            const c = await insertSession(tx, {
-              userId: auth.user.id,
-              now,
-              absoluteExpiresAt: auth.session.absoluteExpiresAt,
-              mfaVerifiedAt: now,
-              reauthAt: now,
-            });
-            await writeAudit(tx, auditCtx(req), {
-              action: 'auth.mfa.enroll',
-              result: 'success',
-              actorUserId: auth.user.id,
-              targetType: 'user',
-              targetId: auth.user.id,
-            });
-            // 他の全管理者への通知の元（SEC-001）。
-            await writeAdminEvent(tx, auditCtx(req), {
-              event: 'mfa_enrolled',
-              actorUserId: auth.user.id,
-              targetUserId: auth.user.id,
-            });
-            return { kind: 'ok' as const, created: c };
+        const outcome = await prisma.$transaction(async (tx) => {
+          const locked = await lockedForSuccess(tx, attempt.key);
+          if (locked.locked) return { kind: 'locked' as const, locked };
+          const cas = await tx.user.updateMany({
+            where: {
+              id: auth.user.id,
+              totpEnrolledAt: null,
+              // 登録コードがまだ残っていること（#6 のあとに初期化・失効で消えていたら登録させない。SEC-059）。
+              mfaEnrollCodeHash: { not: null },
+              OR: [{ totpLastStep: null }, { totpLastStep: { lt: BigInt(step) } }],
+            },
+            data: {
+              totpEnrolledAt: now,
+              totpLastStep: BigInt(step),
+              // 一回限り：登録の完了で登録コードを無効にする。
+              mfaEnrollCodeHash: null,
+              mfaEnrollCodeExpiresAt: null,
+              mfaEnrollCodeIssuedById: null,
+            },
           });
-          if (outcome.kind === 'locked') {
-            return rejectLockedAtSuccess(req, auth, 'auth.mfa.enroll', outcome.locked);
+          if (cas.count === 0) {
+            // 理由を分ける：登録コードが消えていた（もう登録できない）か、同じ区間のコードの再利用か。
+            const current = await tx.user.findUnique({
+              where: { id: auth.user.id },
+              select: { mfaEnrollCodeHash: true, totpEnrolledAt: true },
+            });
+            return current !== null &&
+              current.mfaEnrollCodeHash === null &&
+              current.totpEnrolledAt === null
+              ? { kind: 'codeGone' as const }
+              : { kind: 'reused' as const };
           }
-          if (outcome.kind === 'codeGone') {
-            await releaseAttempt(req, attempt); // 数えない結果（明示して返す）
-            throw new AppError('MFA_ENROLLMENT_CODE_EXPIRED');
-          }
-          if (outcome.kind === 'reused') return fail('mfa_reused');
-          attempt.settled = true;
-          return respondWithSession(reply, {
-            user: { ...auth.user, totpEnrolledAt: now },
-            created: outcome.created,
+          await deleteSession(tx, auth.session.idHash);
+          await finishAttempt(tx, attempt, 'clear');
+          const c = await insertSession(tx, {
+            userId: auth.user.id,
+            now,
+            absoluteExpiresAt: auth.session.absoluteExpiresAt,
+            mfaVerifiedAt: now,
+            reauthAt: now,
           });
+          await writeAudit(tx, auditCtx(req), {
+            action: 'auth.mfa.enroll',
+            result: 'success',
+            actorUserId: auth.user.id,
+            targetType: 'user',
+            targetId: auth.user.id,
+          });
+          // 他の全管理者への通知の元（SEC-001）。
+          await writeAdminEvent(tx, auditCtx(req), {
+            event: 'mfa_enrolled',
+            actorUserId: auth.user.id,
+            targetUserId: auth.user.id,
+          });
+          return { kind: 'ok' as const, created: c };
+        });
+        if (outcome.kind === 'locked') {
+          return rejectLockedAtSuccess(req, auth, 'auth.mfa.enroll', outcome.locked);
+        }
+        if (outcome.kind === 'codeGone') {
+          await releaseAttempt(req, attempt); // 数えない結果（明示して返す）
+          throw new AppError('MFA_ENROLLMENT_CODE_EXPIRED');
+        }
+        if (outcome.kind === 'reused') return fail('mfa_reused');
+        attempt.settled = true;
+        return respondWithSession(reply, {
+          user: { ...auth.user, totpEnrolledAt: now },
+          created: outcome.created,
         });
       });
-    },
-  );
+    });
+  });
 
   // ---- #64 POST /auth/reauth ----
   app.post(
     '/auth/reauth',
-    { config: { policy: { mode: 'session', states: ['ok'], roles: ['admin'] } } },
+    { config: { policy: policyFor(64) } },
     async (req, reply): Promise<ReauthResponse> => {
       const auth = authOf(req);
       return gated(auth, async () => {

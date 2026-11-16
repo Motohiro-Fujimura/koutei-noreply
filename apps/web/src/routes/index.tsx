@@ -23,6 +23,7 @@ import {
   TaskListPage,
   UserAdminPage,
 } from '../pages';
+import { TaskViewsLayout } from '../features/tasks/TaskViewsLayout';
 import { AdminGate, PublicLayout, SessionLayout } from './layouts';
 import { RouteError } from './RouteError';
 
@@ -58,10 +59,16 @@ export const routes: RouteObject[] = [
         element: <SessionLayout allow={['ok']} />,
         children: [
           { index: true, element: <DashboardPage /> },
-          { path: '/tasks', element: <TaskListPage /> },
-          { path: '/tasks/new', element: <TaskDetailPage /> },
-          { path: '/tasks/:id', element: <TaskDetailPage /> },
-          { path: '/kanban', element: <KanbanPage /> },
+          {
+            // SCR-06・07 と、その上の枠として開く SCR-09（設計 7.9.1）
+            element: <TaskViewsLayout list={<TaskListPage />} kanban={<KanbanPage />} />,
+            children: [
+              { path: '/tasks' },
+              { path: '/kanban' },
+              { path: '/tasks/new', element: <TaskDetailPage /> },
+              { path: '/tasks/:id', element: <TaskDetailPage /> },
+            ],
+          },
           { path: '/gantt', element: <GanttPage /> },
           { path: '/projects', element: <ProjectListPage /> },
           { path: '/projects/new', element: <ProjectDetailPage /> },

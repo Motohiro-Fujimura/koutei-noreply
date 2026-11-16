@@ -344,11 +344,14 @@ describe('SCR-15 システム設定：状態タブ', () => {
       { id: 's2', version: 1, name: '作業中', isDone: false },
     ]);
   });
-  it('名前の重複（400 の行ごとの誤り）：何も反映せず、その行の下に出し、入力は残す', async () => {
+  it('名前の重複（409 DUPLICATE_VALUE。重複した行ごとの items[i].name）：何も反映せず、その行の下に出し、入力は残す（RV2-015）', async () => {
     const { api, user: u } = setup('admin', {
       'PUT /settings/statuses': () =>
-        problemResponse(400, 'VALIDATION_FAILED', {
-          errors: [{ field: 'items[1].name', code: 'DUPLICATE', message: 'dup' }],
+        problemResponse(409, 'DUPLICATE_VALUE', {
+          errors: [
+            { field: 'items[1].name', code: 'DUPLICATE', message: 'dup' },
+            { field: 'items[2].name', code: 'DUPLICATE', message: 'dup' },
+          ],
         }),
     });
     await ready();
@@ -364,6 +367,62 @@ describe('SCR-15 システム設定：状態タブ', () => {
     expect(nameInput(2)).toHaveValue('他で使用');
     expect(nameInput(2)).toHaveAttribute('aria-invalid', 'true');
     expect(api.calls('PUT', '/settings/statuses')).toHaveLength(1);
+  });
+
+  it('競合で［閉じる］：自分が削除した行を他の人が変更していたら、次の保存の前に一覧の上で知らせる（RV2-016(b)）', async () => {
+    let first = true;
+    let latest = settings();
+    const { api, user: u } = setup('admin', {
+      'GET /settings': () => latest,
+      'PUT /settings/statuses': (req) => {
+        if (first) {
+          first = false;
+          // 他の管理者が、4番目（利用者が削除しようとしている行）の名前を変えた
+          latest = settings({
+            statuses: latest.statuses.map((x) =>
+              x.id === 's4' ? { ...x, name: '他の人が直した名前', version: 3 } : x,
+            ),
+          });
+          return problemResponse(409, 'VERSION_CONFLICT', conflictBody());
+        }
+        return bulkOk(req);
+      },
+    });
+    await ready();
+    await u.click(screen.getByRole('button', { name: c.removeLabel('確認済み') }));
+    await u.click(screen.getByRole('button', { name: c.save }));
+    await u.click(
+      within(await screen.findByRole('alertdialog', { name: s.confirmTitle })).getByRole('button', {
+        name: s.confirmRun,
+      }),
+    );
+    const dialog = await screen.findByRole('alertdialog', { name: messages.common.conflict.title });
+    await u.click(within(dialog).getByRole('button', { name: messages.common.conflict.keep }));
+    expect(await screen.findByText(c.deletedChanged('他の人が直した名前'))).toBeInTheDocument();
+    // 削除のまま残っている（行は下書きに戻らない）
+    expect(screen.queryByDisplayValue('他の人が直した名前')).not.toBeInTheDocument();
+    expect(api.calls('PUT', '/settings/statuses')).toHaveLength(1);
+  });
+  it('競合で［閉じる］：削除した行を他の人が変えていなければ、知らせない', async () => {
+    let first = true;
+    const { user: u } = setup('admin', {
+      'PUT /settings/statuses': () => {
+        first = false;
+        return problemResponse(409, 'VERSION_CONFLICT', conflictBody());
+      },
+    });
+    await ready();
+    await u.click(screen.getByRole('button', { name: c.removeLabel('確認済み') }));
+    await u.click(screen.getByRole('button', { name: c.save }));
+    await u.click(
+      within(await screen.findByRole('alertdialog', { name: s.confirmTitle })).getByRole('button', {
+        name: s.confirmRun,
+      }),
+    );
+    const dialog = await screen.findByRole('alertdialog', { name: messages.common.conflict.title });
+    await u.click(within(dialog).getByRole('button', { name: messages.common.conflict.keep }));
+    await waitFor(() => expect(first).toBe(false));
+    expect(screen.queryByText(c.deletedChangedTitle, { exact: false })).not.toBeInTheDocument();
   });
 
   it('名前の入れ替え（A↔B）も1回の PUT で送る', async () => {

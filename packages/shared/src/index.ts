@@ -7,4 +7,5 @@ export * from './projects.js';
 export * from './redact.js';
 export * from './schemas.js';
 export * from './settings.js';
+export * from './tasks.js';
 export * from './validation.js';

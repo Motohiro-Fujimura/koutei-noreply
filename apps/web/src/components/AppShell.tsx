@@ -1,10 +1,13 @@
-import { Button, Menu } from '@mantine/core';
+import { Button, Checkbox, Menu, Popover } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Link, NavLink, matchPath, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { useLogout } from '../hooks/useLogout';
 import { can } from '../lib/access';
 import { messages } from '../messages';
+import { projectsQuery } from '../features/tasks/api';
+import { validProjectIds } from '../features/tasks/filters';
 import { NoticeBanner } from './NoticeBanner';
 import type { Session } from '../shared';
 
@@ -29,26 +32,98 @@ const MAIN_LINKS = [
 /** コンテキストバーを出す画面（SCR-05・06・07・08 だけ。設計 5.1） */
 const CONTEXT_BAR_PATHS = ['/', '/tasks', '/kanban', '/gantt'];
 
+/**
+ * プロジェクトの選択（複数選択可。設計 5.1・5.9）。「すべて」＝参照できる全プロジェクト。
+ * 既定はアーカイブを除き、「アーカイブを含む」で切り替える。URL の project・archived に持つ。
+ */
+function ProjectPicker() {
+  const [params, setParams] = useSearchParams();
+  const t = messages.tasks.context;
+  const archived = params.get('archived') === '1';
+  const selected = (params.get('project') ?? '').split(',').filter(Boolean);
+  const { data } = useQuery(projectsQuery);
+  const all = data?.items ?? [];
+  const visible = all.filter((p) => archived || !p.isArchived || selected.includes(p.id));
+  // 参照できないプロジェクトが URL にあっても無視する（エラーにしない。5.9）
+  const valid = validProjectIds(selected, all, archived);
+  const set = (next: { project?: string[]; archived?: boolean }) => {
+    const q = new URLSearchParams(params);
+    if (next.project !== undefined) {
+      if (next.project.length) q.set('project', next.project.join(','));
+      else q.delete('project');
+    }
+    if (next.archived !== undefined) {
+      if (next.archived) q.set('archived', '1');
+      else q.delete('archived');
+    }
+    setParams(q, { replace: true });
+  };
+  const summary =
+    valid.length === 0
+      ? t.all(visible.length)
+      : valid.length === 1
+        ? (visible.find((p) => p.id === valid[0])?.name ?? t.selected(1))
+        : t.selected(valid.length);
+  return (
+    <Popover position="bottom-start" withinPortal trapFocus>
+      <Popover.Target>
+        <Button
+          variant="default"
+          size="xs"
+          aria-haspopup="dialog"
+          aria-label={`${t.project}：${summary}`}
+        >
+          {t.project}：<bdi>{summary}</bdi> ▼
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown aria-label={t.popupLabel}>
+        <Checkbox.Group value={valid} onChange={(v) => set({ project: v })}>
+          <ul className="plain-list">
+            {visible.map((p) => (
+              <li key={p.id}>
+                <Checkbox
+                  value={p.id}
+                  label={<bdi>{p.isArchived ? `${p.name}${t.archivedSuffix}` : p.name}</bdi>}
+                />
+              </li>
+            ))}
+          </ul>
+        </Checkbox.Group>
+        <Checkbox
+          mt="sm"
+          label={t.includeArchived}
+          checked={archived}
+          onChange={(e) => set({ archived: e.currentTarget.checked })}
+        />
+        <Button mt="sm" size="compact-sm" variant="default" onClick={() => set({ project: [] })}>
+          {t.clear}
+        </Button>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
 function ContextBar() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const mine = params.get('mine') === '1';
+  const mine = params.get('me') === '1';
 
   const toggle = () => {
     // ダッシュボードで押したときは、かんばんへ移って絞り込む（設計 5.1・11章）
     if (location.pathname === '/' && !mine) {
-      void navigate('/kanban?mine=1');
+      void navigate('/kanban?me=1');
       return;
     }
     const next = new URLSearchParams(params);
-    if (mine) next.delete('mine');
-    else next.set('mine', '1');
+    if (mine) next.delete('me');
+    else next.set('me', '1');
     setParams(next, { replace: true });
   };
 
   return (
     <div className="context-bar" role="group" aria-label={messages.context.label}>
+      <ProjectPicker />
       <Button variant={mine ? 'filled' : 'default'} size="xs" aria-pressed={mine} onClick={toggle}>
         {messages.context.mine}
       </Button>

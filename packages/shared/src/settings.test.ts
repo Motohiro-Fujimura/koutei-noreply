@@ -204,16 +204,30 @@ describe('一括保存（#65・#66。RV2-002）', () => {
       ],
     });
     expect(ok.items[1]).toEqual({ name: '新規', isDone: true });
-    // isDone の省略は false
     expect(
-      bulkStatusesRequestSchema.parse({ baseCursor: 1, items: [{ name: 'x' }] }).items[0]?.isDone,
-    ).toBe(false);
-    expect(
-      failures(bulkStatusesRequestSchema, { baseCursor: 1, items: [{ id: ID, name: 'x' }] }),
+      failures(bulkStatusesRequestSchema, {
+        baseCursor: 1,
+        items: [{ id: ID, name: 'x', isDone: false }],
+      }),
     ).toEqual(['items[0].version:REQUIRED']);
     expect(
-      failures(bulkStatusesRequestSchema, { baseCursor: 1, items: [{ version: 1, name: 'x' }] }),
+      failures(bulkStatusesRequestSchema, {
+        baseCursor: 1,
+        items: [{ version: 1, name: 'x', isDone: false }],
+      }),
     ).toEqual(['items[0].id:REQUIRED']);
+  });
+
+  it('状態の isDone は必須（省略は REQUIRED、型違いは INVALID_TYPE。RV2-017(c)）', () => {
+    expect(
+      failures(bulkStatusesRequestSchema, {
+        baseCursor: 1,
+        items: [{ name: 'ok', isDone: false }, { name: 'x' }],
+      }),
+    ).toEqual(['items[1].isDone:REQUIRED']);
+    expect(
+      failures(bulkStatusesRequestSchema, { baseCursor: 1, items: [{ name: 'x', isDone: 'yes' }] }),
+    ).toEqual(['items[0].isDone:INVALID_TYPE']);
   });
 
   it('baseCursor は 0 以上の整数が必須', () => {
@@ -228,7 +242,10 @@ describe('一括保存（#65・#66。RV2-002）', () => {
 
   it('名前・型・未知の項目・行数の上限を検査する', () => {
     expect(
-      failures(bulkStatusesRequestSchema, { baseCursor: 1, items: [{ name: 'あ'.repeat(31) }] }),
+      failures(bulkStatusesRequestSchema, {
+        baseCursor: 1,
+        items: [{ name: 'あ'.repeat(31), isDone: false }],
+      }),
     ).toEqual(['items[0].name:TOO_LONG']);
     expect(
       failures(bulkCategoriesRequestSchema, { baseCursor: 1, items: [{ name: 'あ'.repeat(51) }] }),
@@ -242,13 +259,13 @@ describe('一括保存（#65・#66。RV2-002）', () => {
     expect(
       failures(bulkStatusesRequestSchema, {
         baseCursor: 1,
-        items: [{ id: 'x', version: 1, name: 'a' }],
+        items: [{ id: 'x', version: 1, name: 'a', isDone: false }],
       }),
     ).toEqual(['items[0].id:INVALID_FORMAT']);
     expect(
       failures(bulkStatusesRequestSchema, {
         baseCursor: 1,
-        items: [{ id: ID, version: 0, name: 'a' }],
+        items: [{ id: ID, version: 0, name: 'a', isDone: false }],
       }),
     ).toEqual(['items[0].version:OUT_OF_RANGE']);
     expect(failures(bulkStatusesRequestSchema, {})).toEqual([
@@ -266,7 +283,10 @@ describe('一括保存（#65・#66。RV2-002）', () => {
 
   it('名前に不可視・双方向の制御文字は使えない（SEC-069）', () => {
     expect(
-      failures(bulkStatusesRequestSchema, { baseCursor: 1, items: [{ name: 'a\u202Eb' }] }),
+      failures(bulkStatusesRequestSchema, {
+        baseCursor: 1,
+        items: [{ name: 'a\u202Eb', isDone: false }],
+      }),
     ).toEqual(['items[0].name:INVALID_FORMAT']);
   });
 });

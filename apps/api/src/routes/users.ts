@@ -29,6 +29,7 @@ import { uniqueViolationFields } from '../db/unique-violation.js';
 import { assertActorStillAdmin } from '../auth/actor.js';
 import { auditContextOf, writeAdminEvent, writeAudit, type AuditContext } from '../auth/audit.js';
 import { asBytes } from '../auth/crypto.js';
+import { policyFor } from '../auth/permission-policy.js';
 import { generateEnrollmentCode, hashEnrollmentCode } from '../auth/enroll-code.js';
 import type { AuthServices } from '../auth/services.js';
 import { deleteUserSessions, isReauthFresh, type AuthContext, type Db } from '../auth/sessions.js';
@@ -89,9 +90,6 @@ function authOf(req: FastifyRequest): AuthContext {
   if (req.auth === undefined) throw new AppError('UNAUTHENTICATED');
   return req.auth;
 }
-
-const ADMIN_ONLY = { mode: 'session', roles: ['admin'] } as const;
-const ADMIN_REAUTH = { ...ADMIN_ONLY, reauth: true } as const;
 
 export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void {
   const { config, prisma } = s;
@@ -190,7 +188,7 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   }
 
   // ---- #9 GET /users ----
-  app.get('/users', { config: { policy: ADMIN_ONLY } }, async () => {
+  app.get('/users', { config: { policy: policyFor(9) } }, async () => {
     const rows = await prisma.user.findMany({
       select: USER_SELECT,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -200,7 +198,7 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
 
   // ---- #18 GET /users/directory ----
   // 表示名順は Intl.Collator（日本語）で並べる。DB の照合順序（dev は C、RDS は別）に依存させない（B-14）。
-  app.get('/users/directory', { config: { policy: { mode: 'session' } } }, async (req) => {
+  app.get('/users/directory', { config: { policy: policyFor(18) } }, async (req) => {
     const auth = authOf(req);
     let where: Prisma.UserWhereInput = {};
     if (auth.user.role !== 'admin') {
@@ -228,7 +226,7 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   });
 
   // ---- #10 POST /users ----
-  app.post('/users', { config: { policy: ADMIN_ONLY } }, async (req, reply) => {
+  app.post('/users', { config: { policy: policyFor(10) } }, async (req, reply) => {
     const auth = authOf(req);
     const body = parseInput(createUserRequestSchema, req.body ?? {});
     // 管理者権限のユーザーの登録は、再認証を要する（SEC-001・SEC-007）。
@@ -299,12 +297,12 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   });
 
   // ---- #11 GET /users/{id} ----
-  app.get('/users/:id', { config: { policy: ADMIN_ONLY } }, async (req) => {
+  app.get('/users/:id', { config: { policy: policyFor(11) } }, async (req) => {
     return toUserDto(await findOr404(prisma, userIdParam(req)));
   });
 
   // ---- #12 PATCH /users/{id} ----
-  app.patch('/users/:id', { config: { policy: ADMIN_ONLY } }, async (req) => {
+  app.patch('/users/:id', { config: { policy: policyFor(12) } }, async (req) => {
     const auth = authOf(req);
     const id = userIdParam(req);
     const body = parseInput(updateUserRequestSchema, req.body ?? {});
@@ -388,56 +386,60 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   /** #13・#14：有効・無効の切り替え。 */
   function registerActiveToggle(path: 'deactivate' | 'activate'): void {
     const active = path === 'activate';
-    app.post(`/users/:id/${path}`, { config: { policy: ADMIN_ONLY } }, async (req) => {
-      const auth = authOf(req);
-      const id = userIdParam(req);
-      const body = parseInput(versionRequestSchema, req.body ?? {});
-      if (!active && id === auth.user.id) throw new AppError('SELF_OPERATION_NOT_ALLOWED');
-      const now = s.now();
-      const ctx = auditCtx(req);
-      return s.writeTx(async (tx) => {
-        await assertActorStillAdmin(tx, auth);
-        const current = await findOr404(tx, id);
-        if (current.anonymizedAt !== null) throw new AppError('USER_ANONYMIZED');
-        // 対象が管理者のときは再認証を要する（SEC-056、C-26 案B）。担当者・閲覧者は従来どおり。
-        if (current.role === 'admin') requireReauth(auth);
-        if (current.version !== body.version) throw await versionConflict(tx, id);
-        const updated = await tx.user.updateMany({
-          where: { id, version: body.version },
-          data: {
-            isActive: active,
-            version: { increment: 1 },
-            updatedAt: now,
-            updatedById: auth.user.id,
-          },
-        });
-        if (updated.count === 0) throw await versionConflict(tx, id);
-        // 無効化：対象のセッションをすべて削除。既存タスクの担当者欄・履歴には表示名が残る。
-        if (!active) await deleteUserSessions(tx, id);
-        await writeAudit(tx, ctx, {
-          action: active ? 'user.activate' : 'user.deactivate',
-          result: 'success',
-          actorUserId: auth.user.id,
-          targetType: 'user',
-          targetId: id,
-        });
-        // 他の全管理者への通知の元（管理者の無効化・再有効化のみ。SEC-056）。
-        if (current.role === 'admin') {
-          await writeAdminEvent(tx, ctx, {
-            event: active ? 'admin_reactivated' : 'admin_deactivated',
-            actorUserId: auth.user.id,
-            targetUserId: id,
+    app.post(
+      `/users/:id/${path}`,
+      { config: { policy: policyFor(active ? 14 : 13) } },
+      async (req) => {
+        const auth = authOf(req);
+        const id = userIdParam(req);
+        const body = parseInput(versionRequestSchema, req.body ?? {});
+        if (!active && id === auth.user.id) throw new AppError('SELF_OPERATION_NOT_ALLOWED');
+        const now = s.now();
+        const ctx = auditCtx(req);
+        return s.writeTx(async (tx) => {
+          await assertActorStillAdmin(tx, auth);
+          const current = await findOr404(tx, id);
+          if (current.anonymizedAt !== null) throw new AppError('USER_ANONYMIZED');
+          // 対象が管理者のときは再認証を要する（SEC-056、C-26 案B）。担当者・閲覧者は従来どおり。
+          if (current.role === 'admin') requireReauth(auth);
+          if (current.version !== body.version) throw await versionConflict(tx, id);
+          const updated = await tx.user.updateMany({
+            where: { id, version: body.version },
+            data: {
+              isActive: active,
+              version: { increment: 1 },
+              updatedAt: now,
+              updatedById: auth.user.id,
+            },
           });
-        }
-        return toUserDto(await findOr404(tx, id));
-      });
-    });
+          if (updated.count === 0) throw await versionConflict(tx, id);
+          // 無効化：対象のセッションをすべて削除。既存タスクの担当者欄・履歴には表示名が残る。
+          if (!active) await deleteUserSessions(tx, id);
+          await writeAudit(tx, ctx, {
+            action: active ? 'user.activate' : 'user.deactivate',
+            result: 'success',
+            actorUserId: auth.user.id,
+            targetType: 'user',
+            targetId: id,
+          });
+          // 他の全管理者への通知の元（管理者の無効化・再有効化のみ。SEC-056）。
+          if (current.role === 'admin') {
+            await writeAdminEvent(tx, ctx, {
+              event: active ? 'admin_reactivated' : 'admin_deactivated',
+              actorUserId: auth.user.id,
+              targetUserId: id,
+            });
+          }
+          return toUserDto(await findOr404(tx, id));
+        });
+      },
+    );
   }
   registerActiveToggle('deactivate');
   registerActiveToggle('activate');
 
   // ---- #15 POST /users/{id}/password-reset ----
-  app.post('/users/:id/password-reset', { config: { policy: ADMIN_REAUTH } }, async (req) => {
+  app.post('/users/:id/password-reset', { config: { policy: policyFor(15) } }, async (req) => {
     const auth = authOf(req);
     const id = userIdParam(req);
     const body = parseInput(passwordResetRequestSchema, req.body ?? {});
@@ -493,7 +495,7 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   });
 
   // ---- #16 POST /users/{id}/mfa-reset ----
-  app.post('/users/:id/mfa-reset', { config: { policy: ADMIN_REAUTH } }, async (req) => {
+  app.post('/users/:id/mfa-reset', { config: { policy: policyFor(16) } }, async (req) => {
     const auth = authOf(req);
     const id = userIdParam(req);
     const body = parseInput(versionRequestSchema, req.body ?? {});
@@ -551,7 +553,7 @@ export function registerUserRoutes(app: FastifyInstance, s: AuthServices): void 
   });
 
   // ---- #17 POST /users/{id}/anonymize ----
-  app.post('/users/:id/anonymize', { config: { policy: ADMIN_REAUTH } }, async (req) => {
+  app.post('/users/:id/anonymize', { config: { policy: policyFor(17) } }, async (req) => {
     const auth = authOf(req);
     const id = userIdParam(req);
     const body = parseInput(versionRequestSchema, req.body ?? {});
