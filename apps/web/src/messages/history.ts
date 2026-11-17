@@ -49,3 +49,45 @@ export const historyMessages = {
   entityProcess: (name: string) => `工程『${name}』`,
   stack: (field: string, before: string, after: string) => `${field}：${before} → ${after}`,
 } as const;
+
+/** SCR-12 プロジェクトの変更履歴（詳細設計 画面 7.12）の文言。 */
+export const projectHistoryMessages = {
+  title: (name: string) => `${name} の変更履歴`,
+  pageTitle: 'プロジェクトの変更履歴',
+  back: 'プロジェクトへ戻る',
+  filters: '絞り込み',
+  from: '期間（開始）',
+  to: '期間（終了）',
+  operation: '操作',
+  operationAll: 'すべて',
+  actor: '操作者',
+  actorAll: 'すべて',
+  actorInactive: '（無効）',
+  actorsFailed: '操作者の一覧を読み込めませんでした。操作者では絞り込めません。',
+  search: '検索',
+  clear: '条件を外す',
+  rangeOrder: '期間の開始日が終了日より後になっています。開始日を終了日以前にしてください。',
+  empty: '条件に合う履歴がありません。',
+  emptyNoFilter: 'このプロジェクトの履歴はまだありません。',
+  cols: {
+    at: '日時（秒まで）',
+    actor: '操作者',
+    operation: '操作',
+    target: '対象',
+    field: '項目',
+    before: '変更前',
+    after: '変更後',
+  },
+  deleted: '削除済み',
+  deletedNote: '削除済みのため詳細は開けません',
+  openTask: (name: string) => `タスク『${name}』の詳細を開く`,
+  importRow: (n: number) => `CSV 取り込み（${n.toLocaleString('ja-JP')}件を登録）`,
+  /** 読み込み済みが一部のときの［内訳］の注記（W5-18） */
+  breakdownPartial: (loaded: number, total: number) =>
+    `読み込み済みの ${loaded.toLocaleString('ja-JP')} 件を表示しています（全 ${total.toLocaleString('ja-JP')} 件）。残りは［さらに表示］で読み込めます。`,
+  breakdown: '内訳',
+  hideBreakdown: '内訳を閉じる',
+  loading: '変更履歴を読み込み中です',
+  loadFailed: 'プロジェクトの変更履歴を読み込めませんでした。',
+  filterSheet: '絞り込み',
+} as const;

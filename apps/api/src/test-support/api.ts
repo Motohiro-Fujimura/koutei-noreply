@@ -63,3 +63,66 @@ export function uniqueName(prefix: string): string {
   seq += 1;
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}${seq}`;
 }
+
+// ---- CSV のアップロード（multipart）----
+
+export interface MultipartPart {
+  name: string;
+  data: Buffer | string;
+  /** あれば file の部品（ファイル名つき）。 */
+  filename?: string;
+  contentType?: string;
+}
+
+/** multipart/form-data の本文を組み立てる（試験用。境界の文字列は本文と重ならないランダムなもの）。 */
+export function multipartPayload(parts: readonly MultipartPart[]): {
+  payload: Buffer;
+  contentType: string;
+} {
+  const boundary = `----test${Math.random().toString(36).slice(2)}${Date.now()}`;
+  const chunks: Buffer[] = [];
+  for (const p of parts) {
+    const disposition =
+      p.filename === undefined
+        ? `form-data; name="${p.name}"`
+        : `form-data; name="${p.name}"; filename="${p.filename}"`;
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: ${disposition}\r\n` +
+          (p.filename === undefined ? '' : `Content-Type: ${p.contentType ?? 'text/csv'}\r\n`) +
+          '\r\n',
+      ),
+      Buffer.isBuffer(p.data) ? p.data : Buffer.from(p.data),
+      Buffer.from('\r\n'),
+    );
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    payload: Buffer.concat(chunks),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+/** `POST /csv-imports`：CSV のバイト列を 1 つのファイルとして送る。 */
+export function uploadCsv(
+  t: TestApp,
+  l: LoggedIn | null,
+  bytes: Buffer | string,
+  options: { fileName?: string; fieldName?: string; extraParts?: readonly MultipartPart[] } = {},
+): Promise<Reply> {
+  const { payload, contentType } = multipartPayload([
+    {
+      name: options.fieldName ?? 'file',
+      data: bytes,
+      filename: options.fileName ?? 'tasks.csv',
+    },
+    ...(options.extraParts ?? []),
+  ]);
+  return call(t, {
+    method: 'POST',
+    url: '/api/v1/csv-imports',
+    ...(l === null ? {} : { sid: l.sid, csrf: l.csrf }),
+    payload,
+    headers: { 'content-type': contentType },
+  });
+}

@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 describe('SCR-06 タスク一覧', () => {
-  it('Excel の列順で表を出し、期限切れの行にバッジ、完了扱いの行には出さない。件数・続きの表示。CSV 出力は出さない', async () => {
+  it('Excel の列順で表を出し、期限切れの行にバッジ、完了扱いの行には出さない。件数・続きの表示。［CSV 出力］と注記を出す', async () => {
     const { api } = setup('member');
     const table = await ready();
     const heads = within(table)
@@ -81,7 +81,8 @@ describe('SCR-06 タスク一覧', () => {
     expect(rows[1]).not.toHaveTextContent('期限切れ');
     expect(screen.getByText(m.counts(2, 2, false))).toBeInTheDocument();
     expect(screen.getByText(m.footer(2, 2))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /CSV/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^CSV 出力（2 件）/ })).toBeEnabled();
+    expect(screen.getByText(messages.csvImport.export.note)).toBeInTheDocument();
     const req = api.calls('GET', '/tasks')[0];
     expect(req?.query.get('limit')).toBe('1000');
     expect(req?.query.get('offset')).toBe('0');

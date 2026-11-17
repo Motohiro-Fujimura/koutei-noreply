@@ -4,6 +4,9 @@ import jsxA11y from 'eslint-plugin-jsx-a11y';
 import reactHooks from 'eslint-plugin-react-hooks';
 import { createConfig } from '../../eslint.config.base.js';
 
+/** SVAR の外枠（既定だと外部 CDN から字体を読む。設計 16章-7） */
+const SVAR_THEMES = 'Willow|WillowDark|Material';
+
 export default [
   // 計測用の Node のスクリプト（scripts/）は型検査の対象外（tsconfig に含めない）
   { ignores: ['scripts/**', '.perf-dist/**'] },
@@ -29,6 +32,26 @@ export default [
           message:
             'Willow・WillowDark・Material は fonts={false} を付ける（外部の字体を読まない。設計 16章-7）。',
         },
+        {
+          // SEC-096 ①：別名の読み込み（import { Willow as Theme }）は、上の JSX の名前の検査をすり抜ける。
+          // 外枠の名前のまま（Willow など）読み込んだものだけを使えるようにする
+          selector: `ImportSpecifier[imported.name=/^(${SVAR_THEMES})$/]:not([local.name=/^(${SVAR_THEMES})$/])`,
+          message:
+            'Willow・WillowDark・Material は別名で読み込まない（fonts={false} の検査をすり抜けるため。SEC-096）。',
+        },
+        {
+          // SEC-096 ①：createElement(Willow, …) などの JSX を使わない呼び出し
+          selector: `CallExpression[callee.name=/^(createElement|cloneElement|jsx|jsxs|jsxDEV)$/][arguments.0.name=/^(${SVAR_THEMES})$/], CallExpression[callee.property.name=/^(createElement|cloneElement)$/][arguments.0.name=/^(${SVAR_THEMES})$/]`,
+          message:
+            'Willow・WillowDark・Material は JSX（fonts={false} 付き）で使う。createElement 等では使わない（SEC-096）。',
+        },
+        {
+          // SEC-096 ①：動的な import・require は、import の規則（no-restricted-imports）の対象外
+          selector:
+            "ImportExpression[source.value=/^@svar-ui\\/react-(core|gantt)$/], CallExpression[callee.name='require'][arguments.0.value=/^@svar-ui\\/react-(core|gantt)$/]",
+          message:
+            '@svar-ui/react-core・react-gantt は静的な import で読み込む（読み込める名前を規則で絞っているため。SEC-096）。',
+        },
       ],
       // SEC-092：HTML を直接差し込む部品（Comments・Filter）と、それを含む Editor は使わない（SEC-018）
       'no-restricted-imports': [
@@ -40,6 +63,14 @@ export default [
               importNames: ['Editor', 'Comments'],
               message:
                 'SVAR の Editor・Comments は使わない（HTML を差し込む部品を含む。SEC-018・SEC-092）。',
+            },
+            {
+              // SEC-096 ①：react-core は月曜始まりの Locale のためだけに使う。外枠（Willow など）はここから読まない。
+              // 名前空間の import（import * as core）・既定の import も、この指定で禁止される
+              name: '@svar-ui/react-core',
+              allowImportNames: ['Locale'],
+              message:
+                '@svar-ui/react-core から読めるのは Locale だけ（Willow・WillowDark・Material は fonts={false} の検査のため react-gantt から読む。SEC-096）。',
             },
           ],
           patterns: [

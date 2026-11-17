@@ -65,6 +65,21 @@ describe('problemDetailsSchema', () => {
     });
     expect(r.success).toBe(true);
   });
+  it('#59 の拡張 errorCount（整数）・errorsTruncated（真偽）を任意の項目として読む。型が違えば拒否', () => {
+    const base = {
+      type: 't',
+      title: 't',
+      status: 400,
+      requestId: 'r',
+      code: 'CSV_VALIDATION_FAILED',
+    };
+    const ok = problemDetailsSchema.parse({ ...base, errorCount: 12000, errorsTruncated: true });
+    expect(ok.errorCount).toBe(12000);
+    expect(ok.errorsTruncated).toBe(true);
+    expect(problemDetailsSchema.safeParse(base).success).toBe(true);
+    expect(problemDetailsSchema.safeParse({ ...base, errorCount: '5' }).success).toBe(false);
+    expect(problemDetailsSchema.safeParse({ ...base, errorsTruncated: 1 }).success).toBe(false);
+  });
   it('未知の code は拒否し、未知のキーは通す（互換のための許容）', () => {
     const base = { type: 't', title: 't', status: 400, requestId: 'r' };
     expect(problemDetailsSchema.safeParse({ ...base, code: 'NOPE' }).success).toBe(false);
@@ -104,7 +119,7 @@ describe('zodIssuesToFieldErrors', () => {
 
 describe('CSV の行エラーコード', () => {
   it('TEXT_INVALID_CHAR が定義されている', async () => {
-    const { CSV_ROW_ERROR_CODES } = await import('./errors.js');
+    const { CSV_ROW_ERROR_CODES } = await import('./csv.js');
     expect(CSV_ROW_ERROR_CODES).toContain('TEXT_INVALID_CHAR');
   });
 });

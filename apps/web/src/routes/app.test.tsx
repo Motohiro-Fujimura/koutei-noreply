@@ -108,10 +108,12 @@ describe('アプリの枠組み（スマートフォン）', () => {
   it('SCR-12 は管理者ならスマートフォンでも開ける', async () => {
     setPhone(true);
     stubSession(makeSession('admin'));
-    renderApp('/projects/p1/history');
+    renderApp('/projects/3f6c1e0a-5b7d-4c2e-9a41-0d8b6e2f7a10/history');
+    // PC 専用の案内は出ない（プロジェクトの取得は未登録の応答で 404 になり、SCR-E の「見つかりません」）
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'プロジェクトの変更履歴' }),
+      await screen.findByRole('heading', { level: 1, name: messages.error.notFound.title }),
     ).toBeInTheDocument();
+    expect(screen.queryByText(messages.error.pcOnly.title)).not.toBeInTheDocument();
   });
 });
 

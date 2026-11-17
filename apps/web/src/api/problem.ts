@@ -13,6 +13,10 @@ export class ApiError extends Error {
   readonly retryAfterSeconds: number | undefined;
   /** PROCESS_HAS_TASKS・STATUS_IN_USE の件数（API 2.6） */
   readonly taskCount: number | undefined;
+  /** CSV_VALIDATION_FAILED の拡張：行エラーの総数（`errors` は先頭の一部のことがある。RV5-001） */
+  readonly errorCount: number | undefined;
+  /** CSV_VALIDATION_FAILED の拡張：`errors` を総数より少なく切り詰めたか */
+  readonly errorsTruncated: boolean | undefined;
 
   constructor(init: {
     status: number;
@@ -24,6 +28,8 @@ export class ApiError extends Error {
     conflict?: ConflictInfo | undefined;
     retryAfterSeconds?: number | undefined;
     taskCount?: number | undefined;
+    errorCount?: number | undefined;
+    errorsTruncated?: boolean | undefined;
   }) {
     super(init.title);
     this.name = 'ApiError';
@@ -36,6 +42,8 @@ export class ApiError extends Error {
     this.conflict = init.conflict;
     this.retryAfterSeconds = init.retryAfterSeconds;
     this.taskCount = init.taskCount;
+    this.errorCount = init.errorCount;
+    this.errorsTruncated = init.errorsTruncated;
   }
 
   /** ネットワーク断・タイムアウトなど、応答が得られなかった場合。 */
@@ -120,6 +128,7 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
     try {
       const body: unknown = await res.json();
       if (isProblemShape(body)) {
+        const ext: Record<string, unknown> = { ...body };
         return new ApiError({
           status: typeof body.status === 'number' ? body.status : res.status,
           code: body.code,
@@ -130,6 +139,9 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
           conflict: body.conflict,
           retryAfterSeconds,
           taskCount: typeof body.taskCount === 'number' ? body.taskCount : undefined,
+          errorCount: typeof ext['errorCount'] === 'number' ? ext['errorCount'] : undefined,
+          errorsTruncated:
+            typeof ext['errorsTruncated'] === 'boolean' ? ext['errorsTruncated'] : undefined,
         });
       }
     } catch {

@@ -3,6 +3,7 @@ import {
   compareByKey,
   evenKeys,
   keyBetween,
+  keysAfter,
   rebalanceWithInsert,
   SORT_KEY_MAX_LENGTH,
 } from './task-order.js';
@@ -104,5 +105,25 @@ describe('compareByKey', () => {
     expect(compareByKey({ key: 'a1', id: 'a' }, { key: 'a1', id: 'a' })).toBe(0);
     // 大文字は小文字より前（コードポイント順。COLLATE "C" と同じ）
     expect(compareByKey({ key: 'Zz', id: 'a' }, { key: 'a0', id: 'a' })).toBeLessThan(0);
+  });
+});
+
+describe('keysAfter（末尾に n 個。CSV 取り込みの一括登録。RV5-012）', () => {
+  it('末尾のキーがなければ先頭から、あれば後ろに昇順で n 個。0 個は空', () => {
+    const first = keysAfter(null, 3);
+    expect(first).toHaveLength(3);
+    expect([...(first ?? [])].sort()).toEqual(first);
+    const after = keysAfter('a0', 4);
+    expect(after).toHaveLength(4);
+    expect((after ?? []).every((k) => k > 'a0')).toBe(true);
+    expect([...(after ?? [])].sort()).toEqual(after);
+    expect(keysAfter('a0', 0)).toEqual([]);
+  });
+
+  it('作れないとき（形式が不正・64 文字を超える）は null（呼び出し側が列を振り直す）', () => {
+    expect(keysAfter('!!', 2)).toBeNull();
+    expect(keysAfter('a'.repeat(5), 1)).not.toBeNull();
+    // 64 文字のキーの後ろは、65 文字以上になるので作れない。
+    expect(keysAfter('z'.repeat(SORT_KEY_MAX_LENGTH), 1)).toBeNull();
   });
 });

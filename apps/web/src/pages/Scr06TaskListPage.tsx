@@ -32,6 +32,7 @@ import {
   KANBAN,
 } from '../features/tasks/api';
 import { FilterLoadNotice } from '../features/tasks/FilterLoadNotice';
+import { CsvExport } from '../features/tasks/CsvExport';
 import { FilterBar } from '../features/tasks/FilterBar';
 import {
   hasOwnFilters,
@@ -114,7 +115,7 @@ const LOAD_AHEAD = 30;
 /** 枠の高さが測れない（0）ときの見込み。描く行がなくならないようにする（jsdom など） */
 const FALLBACK_RECT = { width: 1024, height: 800 };
 
-/** SCR-06 タスク一覧（DES-011・DES-117）。CSV 出力はインクリメント5（#58）で足す（実装メモ W3-6）。 */
+/** SCR-06 タスク一覧（DES-011・DES-117）。［CSV 出力］と注記（DES-017。#58）を含む（実装メモ W5-6）。 */
 export function TaskListPage() {
   const { params, setParams } = useViewParams();
   // URL の値は、参照できるプロジェクト・今ある状態・UUID の形に整えてから API へ送る（RV3-002）
@@ -473,6 +474,11 @@ export function TaskListPage() {
           {createButton}
         </Group>
       </Group>
+      <CsvExport
+        filters={filters}
+        total={query.data ? total : null}
+        disabled={!filtersReady || rangeInvalid}
+      />
       {phone ? (
         <PhoneFilter
           count={

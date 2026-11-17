@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WRITE_LIMITS, WRITE_LOCK_KEY } from '@app/shared';
+import { CSV_COMMIT_LOCK_KEY, WRITE_LIMITS, WRITE_LOCK_KEY } from '@app/shared';
 import { AppError } from '../http/app-error.js';
 import type { Prisma } from './client.js';
 import { createWriteTransaction, findSqlState } from './write-transaction.js';
 
 /** 実行された SQL（テンプレートの文字列部分と値）を記録する偽のトランザクション。 */
 function fakePrisma(
-  options: { failOn?: (sql: string) => Error | undefined; txOptions?: unknown[] } = {},
+  options: {
+    failOn?: (sql: string) => Error | undefined;
+    txOptions?: unknown[];
+    /** pg_try_advisory_xact_lock の結果（既定は取れる）。 */
+    importLockFree?: boolean;
+  } = {},
 ) {
   const executed: { sql: string; values: unknown[] }[] = [];
   const tx = {
@@ -15,6 +20,10 @@ function fakePrisma(
       executed.push({ sql, values });
       const err = options.failOn?.(sql);
       return err ? Promise.reject(err) : Promise.resolve(1);
+    },
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
+      executed.push({ sql: strings.join('?'), values });
+      return Promise.resolve([{ locked: options.importLockFree ?? true }]);
     },
   } as unknown as Prisma.TransactionClient;
   const prisma = {
@@ -51,6 +60,27 @@ describe('withWriteTransaction（DES-044）', () => {
     await createWriteTransaction(prisma)(() => Promise.resolve(null), { kind: 'csv-commit' });
     expect(executed[1]?.values).toEqual(['60000ms']);
     expect(txOptions[0]).toMatchObject({ timeout: 90_000 + WRITE_LIMITS.lockTimeoutMs });
+  });
+
+  it('CSV 確定だけは、書き込みのロックの前に専用のロックを待たずに取る（RV5-004）。普通の書き込みは取らない', async () => {
+    const csv = fakePrisma();
+    await createWriteTransaction(csv.prisma)(() => Promise.resolve(null), { kind: 'csv-commit' });
+    expect(csv.executed[2]?.sql).toContain('pg_try_advisory_xact_lock');
+    expect(csv.executed[2]?.values).toEqual([CSV_COMMIT_LOCK_KEY]);
+    expect(csv.executed[3]?.values).toEqual([WRITE_LOCK_KEY]); // 書き込みのロックはその後
+    const normal = fakePrisma();
+    await createWriteTransaction(normal.prisma)(() => Promise.resolve(null));
+    expect(normal.executed.some((e) => e.sql.includes('pg_try_advisory'))).toBe(false);
+  });
+
+  it('専用のロックを取れなければ、書き込みのロックを待たず本体も実行せず 409 IMPORT_IN_PROGRESS', async () => {
+    const { prisma, executed } = fakePrisma({ importLockFree: false });
+    const body = vi.fn(() => Promise.resolve(1));
+    await expect(
+      createWriteTransaction(prisma)(body, { kind: 'csv-commit' }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'IMPORT_IN_PROGRESS' });
+    expect(body).not.toHaveBeenCalled();
+    expect(executed.some((e) => e.values.includes(WRITE_LOCK_KEY))).toBe(false);
   });
 
   it('ロックを取れない（SQLSTATE 55P03）ときは 503 SERVICE_BUSY（Retry-After: 2）', async () => {

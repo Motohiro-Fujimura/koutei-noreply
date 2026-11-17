@@ -57,7 +57,7 @@ describe('権限表（API 2.8）', () => {
     expect(allowedRoles(38)).toEqual(['admin']);
   });
 
-  it('全66本のうち、この増分までに実装した番号が全部ある（#1〜#57 の全部、#64〜#66）', () => {
+  it('全66本の番号が全部ある（#1〜#66。インクリメント5で #58〜#63 を加えた）', () => {
     const have = new Set(PERMISSIONS.map((p) => p.id));
     const expected = [
       ...Array.from({ length: 38 }, (_, i) => i + 1),
@@ -66,10 +66,7 @@ describe('権限表（API 2.8）', () => {
       41,
       42,
       43,
-      ...Array.from({ length: 14 }, (_, i) => i + 44),
-      64,
-      65,
-      66,
+      ...Array.from({ length: 23 }, (_, i) => i + 44),
     ];
     expect([...have].sort((a, b) => a - b)).toEqual(expected);
   });

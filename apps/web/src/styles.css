@@ -846,3 +846,94 @@ body {
   font-size: var(--fs-md);
   font-weight: 800;
 }
+
+/* SCR-13 CSV 取り込み（設計 7.13） */
+.csv-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 0 var(--sp-4);
+  padding: 0;
+  list-style: none;
+}
+.csv-step {
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  color: var(--c-ink-dim);
+  background: var(--c-surface);
+}
+.csv-step[data-state='current'] {
+  color: var(--c-accent-ink);
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  font-weight: 700;
+}
+.csv-step[data-state='done'] {
+  color: var(--c-ink);
+  background: var(--c-accent-soft);
+}
+.csv-drop {
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+  background: var(--c-surface);
+  border: 2px dashed var(--c-line-strong);
+  border-radius: var(--r-md);
+}
+.csv-drop[data-over='true'] {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+}
+.csv-notes {
+  margin: var(--sp-3) 0 0;
+  padding-left: var(--sp-5);
+  font-size: var(--fs-sm);
+}
+.csv-error-wrap {
+  overflow: auto;
+  max-height: 420px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+}
+.csv-error-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 100%;
+  font-size: var(--fs-sm);
+}
+.csv-error-table th,
+.csv-error-table td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--c-line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.csv-error-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--c-surface-2);
+}
+.csv-error-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.csv-errors-summary {
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-danger-soft);
+  border: 1px solid var(--c-danger);
+  border-radius: var(--r-md);
+}
+.csv-subheading {
+  margin: var(--sp-5) 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 800;
+}
+.csv-summary {
+  margin: 0;
+  padding-left: var(--sp-5);
+}
+.csv-map-wrap {
+  overflow-x: auto;
+}

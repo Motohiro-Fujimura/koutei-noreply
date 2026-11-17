@@ -144,3 +144,15 @@ export type {
   SyncGlobalKey,
   SyncResponse,
 } from '@app/shared';
+
+/**
+ * ---- インクリメント5（CSV 出力・取り込み）の型・定数 ----
+ * 取り込みの応答の形・上限は `@app/shared` の `csv.ts`（API 4.9・4.10。実装メモ W5-1）。
+ */
+export type {
+  CommitImportResponse,
+  ImportCommitResult,
+  ImportSummary,
+  ImportWarning,
+} from '@app/shared';
+export { CSV_LIMITS } from '@app/shared';

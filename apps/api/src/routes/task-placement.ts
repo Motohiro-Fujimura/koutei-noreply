@@ -14,7 +14,7 @@
  */
 import { Prisma } from '../generated/prisma/client.js';
 import type { Db } from '../auth/sessions.js';
-import { keyBetween, rebalanceWithInsert } from './task-order.js';
+import { evenKeys, keyBetween, keysAfter, rebalanceWithInsert } from './task-order.js';
 
 /** 「動かすカードがない」（登録）ときに、自分を除く条件へ渡す存在しない ID。 */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
@@ -197,4 +197,21 @@ export async function placeInColumn(
   const plan = rebalanceWithInsert(others, index);
   await writeKeys(db, plan.others);
   return plan.self;
+}
+
+/**
+ * 状態 statusId の列の末尾に並べる n 個のキー（昇順。CSV 取り込みの一括登録用）。
+ * 末尾のキーから作れないとき（形式が不正・64 文字超）は、列の全カードを均等に振り直してから、その後ろのキーを返す。
+ */
+export async function keysAtEnd(db: Db, statusId: string, n: number): Promise<string[]> {
+  const last = await lastRow(db, statusId, NIL_UUID);
+  const keys = keysAfter(last?.key ?? null, n);
+  if (keys !== null) return keys;
+  const others = await columnRows(db, statusId, NIL_UUID);
+  const even = evenKeys(others.length + n);
+  await writeKeys(
+    db,
+    others.map((o, i) => ({ id: o.id, key: even[i] ?? '' })),
+  );
+  return even.slice(others.length);
 }

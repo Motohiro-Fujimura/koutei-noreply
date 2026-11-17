@@ -143,6 +143,8 @@ export interface Call {
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   url: string;
   body?: unknown;
+  /** 本文をそのまま送る（multipart など JSON でないもの）。指定したら body は使わない。Content-Type は headers で付ける。 */
+  payload?: Buffer | string;
   /** セッション Cookie の値（`__Host-sid=` の右側）。 */
   sid?: string;
   csrf?: string;
@@ -154,9 +156,11 @@ export interface Call {
 
 export interface Reply {
   status: number;
-  /** パース済みの本文（空なら null）。 */
+  /** パース済みの本文（空なら null。JSON でない応答〔CSV など〕は文字列のまま）。 */
   body: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- 試験で任意の形を読むため
   headers: Record<string, string | string[] | number | undefined>;
+  /** 本文のバイト列（CSV の BOM などを確かめる）。 */
+  bytes: Buffer;
   /** Set-Cookie から取り出したセッション ID（削除なら ''）。なければ undefined。 */
   sid: string | undefined;
   setCookie: string | undefined;
@@ -175,16 +179,23 @@ export async function call(t: TestApp, c: Call): Promise<Reply> {
     method: c.method,
     url: c.url,
     headers,
-    ...(c.body === undefined ? {} : { payload: c.body as object }),
+    ...(c.payload !== undefined
+      ? { payload: c.payload }
+      : c.body === undefined
+        ? {}
+        : { payload: c.body as object }),
     ...(c.ip === undefined ? {} : { remoteAddress: c.ip }),
   };
   const res = await t.app.inject(opts);
   const raw = res.headers['set-cookie'];
   const setCookie = Array.isArray(raw) ? raw[0] : raw;
   const m = setCookie === undefined ? null : /^__Host-sid=([^;]*)/.exec(setCookie);
+  const type = String(res.headers['content-type'] ?? '');
   return {
     status: res.statusCode,
-    body: res.body === '' ? null : (JSON.parse(res.body) as unknown),
+    body:
+      res.body === '' ? null : type.includes('json') ? (JSON.parse(res.body) as unknown) : res.body,
+    bytes: res.rawPayload,
     headers: res.headers,
     sid: m === null ? undefined : (m[1] ?? ''),
     setCookie,

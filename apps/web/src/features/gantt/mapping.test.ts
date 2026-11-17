@@ -41,7 +41,7 @@ function item(over: Partial<GanttItem> & { id: string }): GanttItem {
     progress: 0,
     plannedAssignee: { id: 'u1', displayName: '担当者A' },
     projectIsArchived: false,
-    seq: 1,
+    order: 0,
     ...over,
   };
 }
@@ -323,19 +323,19 @@ describe('RV4-014〜016 ほか：表記・並び・アーカイブ・畳んだ�
     expect(m.tasks.find((t) => t.id === 'r:r1')?.open).toBe(false);
   });
 
-  it('「日付未設定」欄の並び：プロジェクト → 工程（設定順・工程なしは末尾）→ 登録順（seq。なければ受け取った順。RV4-005）', () => {
+  it('「日付未設定」欄の並び：プロジェクト → 工程（設定順・工程なしは末尾）→ 登録順（order。同じ値なら受け取った順。RV4-005・SEC-095）', () => {
     const none = { plannedStartDate: null, plannedEndDate: null };
     const sorted = sortUndated(
       [
         item({ id: 'none-late', processId: null, ...none }),
-        item({ id: 'r2-seq2', processId: 'r2', seq: 2, ...none }),
-        item({ id: 'r2-seq1', processId: 'r2', seq: 1, ...none }),
+        item({ id: 'r2-order2', processId: 'r2', order: 2, ...none }),
+        item({ id: 'r2-order1', processId: 'r2', order: 1, ...none }),
         item({ id: 'r1', processId: 'r1', ...none }),
         item({ id: 'p2', projectId: 'p2', processId: 'r3', ...none }),
       ],
       [{ id: 'p1' }, { id: 'p2' }],
       PROCS,
     );
-    expect(sorted.map((t) => t.id)).toEqual(['r1', 'r2-seq1', 'r2-seq2', 'none-late', 'p2']);
+    expect(sorted.map((t) => t.id)).toEqual(['r1', 'r2-order1', 'r2-order2', 'none-late', 'p2']);
   });
 });

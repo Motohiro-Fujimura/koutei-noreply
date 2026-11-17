@@ -63,3 +63,17 @@ export function rebalanceWithInsert(
   }
   return { others: assigned, self };
 }
+
+/**
+ * `lower` の後ろに n 個のキー（昇順）。`lower` が null なら列の先頭から。
+ * `lower` の形式が不正、またはキーが長さの上限（64 文字）を超えるときは null（呼び出し側が列全体を振り直す。RV5-012）。
+ */
+export function keysAfter(lower: string | null, n: number): string[] | null {
+  if (n <= 0) return [];
+  try {
+    const keys = generateNKeysBetween(lower, null, n);
+    return keys.every((k) => k.length <= SORT_KEY_MAX_LENGTH && KEY_PATTERN.test(k)) ? keys : null;
+  } catch {
+    return null;
+  }
+}

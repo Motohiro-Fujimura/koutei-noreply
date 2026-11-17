@@ -25,11 +25,30 @@ export function newBatchId(): string {
 
 export async function recordHistory(
   db: Db,
-  p: { batchId: string; actorId: string; rows: readonly HistoryRow[] },
+  p: {
+    batchId: string;
+    actorId: string;
+    rows: readonly HistoryRow[];
+    /** CSV 取り込みで作った行のとき、取り込みの ID（csv_imports は 24 時間で消えるため外部キーにしない）。 */
+    importId?: string;
+  },
 ): Promise<void> {
   if (p.rows.length === 0) return;
+  // 5,000 件規模の取り込みでもバインド変数の上限（Prisma は 1 文あたり 32,767）に当たらないよう、分けて書く。
+  for (let i = 0; i < p.rows.length; i += HISTORY_CHUNK) {
+    await insertChunk(db, p, p.rows.slice(i, i + HISTORY_CHUNK));
+  }
+}
+
+const HISTORY_CHUNK = 1_000;
+
+async function insertChunk(
+  db: Db,
+  p: { batchId: string; actorId: string; importId?: string },
+  rows: readonly HistoryRow[],
+): Promise<void> {
   await db.changeHistory.createMany({
-    data: p.rows.map((r) => ({
+    data: rows.map((r) => ({
       batchId: p.batchId,
       entityType: r.entityType,
       entityId: r.entityId,
@@ -39,6 +58,7 @@ export async function recordHistory(
       oldValue: r.oldValue ?? null,
       newValue: r.newValue ?? null,
       actorId: p.actorId,
+      importId: p.importId ?? null,
     })),
   });
 }

@@ -19,6 +19,8 @@ export interface RequestOptions {
    * 画面も「最後の操作の時刻」を進めない（無操作60分の失効を延ばさない。NFR-009・RV4-001）。GET だけに付ける。
    */
   background?: boolean;
+  /** Accept ヘッダー（既定は JSON。CSV のダウンロードだけ text/csv を指定する） */
+  accept?: string;
 }
 
 let backgroundDepth = 0;
@@ -100,7 +102,9 @@ function buildUrl(
 
 async function send(path: string, options: RequestOptions, background: boolean): Promise<Response> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json, application/problem+json' };
+  const headers: Record<string, string> = {
+    Accept: options.accept ?? 'application/json, application/problem+json',
+  };
   if (background && SAFE_METHODS.has(method)) headers[BACKGROUND_HEADER] = '1';
   let body: BodyInit | undefined;
 
@@ -194,9 +198,53 @@ function handleFailure(error: ApiError, path: string): ApiError {
  *   （サーバーは処理前に拒否するため、再送で二重実行にならない）。
  * - 401 UNAUTHENTICATED はログイン画面へ戻す処理（登録済みなら）を呼ぶ。
  */
-export async function apiFetch<T = unknown>(
+export function apiFetch<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>(path, options, readBody<T>);
+}
+
+/** ダウンロードしたファイル（CSV 出力。API 4.9 #58） */
+export interface DownloadedFile {
+  blob: Blob;
+  /** サーバーが Content-Disposition で示した名前（安全な文字だけ。なければ null） */
+  fileName: string | null;
+}
+
+/** Content-Disposition の filename を取り出す。英数字・「.」「_」「-」だけを受け付け、それ以外は使わない（パスの混入を防ぐ） */
+export function fileNameFromDisposition(header: string | null): string | null {
+  const m = /filename="([^"]{1,100})"/.exec(header ?? '');
+  const name = m?.[1] ?? '';
+  return /^[A-Za-z0-9._-]+$/.test(name) && !name.startsWith('.') ? name : null;
+}
+
+async function readFile(res: Response): Promise<DownloadedFile> {
+  // 成功の応答が CSV でない（中継装置の HTML など）ときは保存せず、共通のエラーにする
+  if (!(res.headers.get('Content-Type') ?? '').toLowerCase().includes('text/csv')) {
+    throw new ApiError({
+      status: res.status,
+      code: 'UNKNOWN_ERROR',
+      title: messages.error.server.title,
+      requestId: res.headers.get('X-Request-Id') ?? undefined,
+    });
+  }
+  return {
+    blob: await res.blob(),
+    fileName: fileNameFromDisposition(res.headers.get('Content-Disposition')),
+  };
+}
+
+/** `apiFetch` と同じ失敗の扱い（401・CSRF・制限状態）で、応答の本文をファイルとして受け取る。 */
+export function apiDownload(path: string, options: RequestOptions = {}): Promise<DownloadedFile> {
+  return request<DownloadedFile>(
+    path,
+    { accept: 'text/csv, application/problem+json', ...options },
+    readFile,
+  );
+}
+
+async function request<T>(
   path: string,
-  options: RequestOptions = {},
+  options: RequestOptions,
+  read: (res: Response) => Promise<T>,
 ): Promise<T> {
   // 呼び出しの時点（同期）で決める。あとから非同期に始まる再送には元の判断を引き継ぎ、同じ signal の要求
   // （無限の取得の2ページ目以降・再試行）も背景にする（RV4-020）
@@ -209,7 +257,7 @@ export async function apiFetch<T = unknown>(
   const res = await send(path, options, background);
   if (res.ok) {
     if (!background) noteServerActivity(path);
-    return readBody<T>(res);
+    return read(res);
   }
 
   const error = await parseErrorResponse(res);
@@ -225,7 +273,7 @@ export async function apiFetch<T = unknown>(
     const retry = await send(path, options, background);
     if (retry.ok) {
       if (!background) noteServerActivity(path);
-      return readBody<T>(retry);
+      return read(retry);
     }
     throw handleFailure(await parseErrorResponse(retry), path);
   }

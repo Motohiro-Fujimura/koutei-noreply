@@ -7,6 +7,8 @@
 export const WRITE_LOCK_KEY = 7_345_001;
 /** 定期処理（purge・backup）の重複起動を防ぐ advisory lock のキー（DES-067）。 */
 export const JOB_LOCK_KEY = 7_345_002;
+/** CSV 取り込みの確定を、タスク（プロセス）をまたいで同時に 1 本にする advisory lock のキー（RV5-004。API #62・SEC-002）。 */
+export const CSV_COMMIT_LOCK_KEY = 7_345_003;
 
 /** 書き込みの待ち・実行の上限（ADR-005、SEC-002）。 */
 export const WRITE_LIMITS = {

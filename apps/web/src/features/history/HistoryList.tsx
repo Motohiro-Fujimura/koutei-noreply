@@ -39,7 +39,7 @@ export function historyTotal(query: TaskHistoryQuery): number | null {
 }
 
 /** 値1つ。長ければ省略して［全文］で開く。メモなど長い値は呼び出し側が前後の全文を折りたたみで出す */
-function Value({ text, none }: { text: string | null; none: string }) {
+export function Value({ text, none }: { text: string | null; none: string }) {
   const [full, setFull] = useState(false);
   if (text === null || text === '') return <span>{none}</span>;
   const chars = [...text];
@@ -61,13 +61,13 @@ function Value({ text, none }: { text: string | null; none: string }) {
   );
 }
 
-const fieldLabel = (e: HistoryEntry): string =>
+export const fieldLabel = (e: HistoryEntry): string =>
   e.field === null ? m.none : (m.field[e.field] ?? e.field);
 
-const opLabel = (e: HistoryEntry): string => m.operation[e.operation] ?? e.operation;
+export const opLabel = (e: HistoryEntry): string => m.operation[e.operation] ?? e.operation;
 
 /** 前後の値（変更のときだけ。登録・削除・取り込みは「―」） */
-function Changes({ e }: { e: HistoryEntry }) {
+export function Changes({ e }: { e: HistoryEntry }) {
   if (e.operation !== 'update') return null;
   if (e.field === 'memo') {
     return (

@@ -13,6 +13,7 @@ import {
   newAdmin,
   newUser,
   uniqueName,
+  uploadCsv,
   type Actor,
 } from '../test-support/api.js';
 
@@ -300,6 +301,7 @@ describe('#40 GET /projects/{id}/history', () => {
       'entityType=project',
       'operation=purge',
       'taskId=x',
+      'actorId=x',
       'from=2026-02-30',
       'from=2026-11-02&to=2026-11-01',
       'limit=201',
@@ -332,5 +334,170 @@ describe('#40 GET /projects/{id}/history', () => {
       'UNAUTHENTICATED',
     );
     expectProblem(await api(t, 'GET', `/tasks/${NO_SUCH}/history`, null), 401, 'UNAUTHENTICATED');
+  });
+});
+
+describe('#40 の拡張（RV5-002・W5-16）：actorId・entity.isDeleted・importTaskCount', () => {
+  type Ext = Entry & {
+    entity: Entry['entity'] & { isDeleted: boolean };
+    importTaskCount: number | null;
+  };
+
+  it('actorId で操作者を絞る。UUID でなければ 400、操作がない利用者は 0 件。total も絞った件数', async () => {
+    const pid = await newProject([member]);
+    await mk(pid, member);
+    await mk(pid, member);
+    await mk(pid, admin);
+    const all = await api(t, 'GET', `/projects/${pid}/history`, admin.l);
+    expect(all.body.total).toBe(3);
+
+    const byMember = await api(
+      t,
+      'GET',
+      `/projects/${pid}/history?actorId=${member.user.id}`,
+      admin.l,
+    );
+    expect(byMember.status).toBe(200);
+    expect(byMember.body.total).toBe(2);
+    expect((byMember.body.items as Ext[]).every((i) => i.actor.id === member.user.id)).toBe(true);
+    const byAdmin = await api(
+      t,
+      'GET',
+      `/projects/${pid}/history?actorId=${admin.user.id}`,
+      admin.l,
+    );
+    expect(byAdmin.body.total).toBe(1);
+    // 別の絞り込みと組み合わせられる（操作者かつ種類）。
+    const both = await api(
+      t,
+      'GET',
+      `/projects/${pid}/history?actorId=${member.user.id}&operation=update`,
+      admin.l,
+    );
+    expect(both.body.total).toBe(0);
+    // 履歴のない利用者は空。形式の誤りは 400。
+    const none = await api(
+      t,
+      'GET',
+      `/projects/${pid}/history?actorId=${outsider.user.id}`,
+      admin.l,
+    );
+    expect(none.body).toMatchObject({ items: [], total: 0 });
+    for (const bad of ['x', '', `${member.user.id}x`]) {
+      expectProblem(
+        await api(t, 'GET', `/projects/${pid}/history?actorId=${bad}`, admin.l),
+        400,
+        'VALIDATION_FAILED',
+      );
+    }
+    // 管理者だけ（actorId を付けても 403 は変わらない）。
+    expectProblem(
+      await api(t, 'GET', `/projects/${pid}/history?actorId=${member.user.id}`, member.l),
+      403,
+      'FORBIDDEN',
+    );
+  });
+
+  it('entity.isDeleted：後から削除したタスク・工程は、それより前の行も true。残っているものは false。#39 は常に false', async () => {
+    const pid = await newProject([member]);
+    const gone = await mk(pid, member);
+    const kept = await mk(pid, member);
+    expect(
+      (await api(t, 'PATCH', `/tasks/${gone.id}`, member.l, { version: 1, name: '消える前' }))
+        .status,
+    ).toBe(200);
+    const procGone = await api(t, 'POST', `/projects/${pid}/processes`, admin.l, {
+      name: '消す工程',
+    });
+    const procKept = await api(t, 'POST', `/projects/${pid}/processes`, admin.l, {
+      name: '残す工程',
+    });
+    expect(procGone.status).toBe(201);
+
+    const before = (await api(t, 'GET', `/projects/${pid}/history`, admin.l)).body.items as Ext[];
+    expect(before.every((i) => i.entity.isDeleted === false)).toBe(true);
+
+    expect((await api(t, 'DELETE', `/tasks/${gone.id}?version=2`, admin.l)).status).toBe(204);
+    const delProc = await api(
+      t,
+      'DELETE',
+      `/processes/${procGone.body.id}?version=${procGone.body.version}`,
+      admin.l,
+    );
+    expect([200, 204], JSON.stringify(delProc.body)).toContain(delProc.status);
+
+    const after = (await api(t, 'GET', `/projects/${pid}/history?limit=200`, admin.l)).body
+      .items as Ext[];
+    const of = (id: string): Ext[] => after.filter((i) => i.entity.id === id);
+    // 削除済みタスク：登録・変更・削除の 3 行がすべて true（削除の操作の行だけでなく、前の行も）。
+    expect(of(gone.id)).toHaveLength(3);
+    expect(of(gone.id).every((i) => i.entity.isDeleted === true)).toBe(true);
+    expect(of(kept.id).every((i) => i.entity.isDeleted === false)).toBe(true);
+    expect(of(procGone.body.id).length).toBeGreaterThan(0);
+    expect(of(procGone.body.id).every((i) => i.entity.isDeleted === true)).toBe(true);
+    expect(of(procKept.body.id).every((i) => i.entity.isDeleted === false)).toBe(true);
+    // 型は boolean（応答のすべての行に付く）。
+    expect(after.every((i) => typeof i.entity.isDeleted === 'boolean')).toBe(true);
+
+    const h39 = await api(t, 'GET', `/tasks/${kept.id}/history`, admin.l);
+    expect((h39.body.items as Ext[]).every((i) => i.entity.isDeleted === false)).toBe(true);
+    expect((h39.body.items as Ext[]).every((i) => i.importTaskCount === null)).toBe(true);
+  });
+
+  it('importTaskCount：取り込みの行は、その取り込みがこのプロジェクトに登録したタスクの総数（ページに依らない・プロジェクトごと）。ほかの行は null', async () => {
+    const category = await t.owner.category.findFirstOrThrow({
+      where: { deletedAt: null },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+    const p1 = uniqueName('履歴取込一');
+    const p2 = uniqueName('履歴取込二');
+    const rows = [
+      ...Array.from({ length: 5 }, (_, i) => [category.name, p1, `一-${i}`, '工程X']),
+      ...Array.from({ length: 2 }, (_, i) => [category.name, p2, `二-${i}`, '']),
+    ];
+    const csv =
+      [['案件区分', '案件名', 'タスク', '工程'], ...rows]
+        .map((r) => r.map((c) => `"${c}"`).join(','))
+        .join('\r\n') + '\r\n';
+    const up = await uploadCsv(t, admin.l, Buffer.from(csv));
+    expect(up.status, JSON.stringify(up.body)).toBe(201);
+    const done = await api(t, 'POST', `/csv-imports/${up.body.id}/commit`, admin.l, {
+      version: up.body.version,
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const created = done.body.createdProjects as { id: string; name: string }[];
+    const id1 = created.find((c) => c.name === p1)!.id;
+    const id2 = created.find((c) => c.name === p2)!.id;
+    projectIds.push(id1, id2);
+    const importId = up.body.id as string;
+
+    // 取り込みの後に、手で 1 件足す（この行は null）。
+    await mk(id1, admin);
+
+    // プロジェクト 1：タスク 5 件＋工程 1 件の import の行。どちらも 5（このプロジェクトのタスクの総数）。
+    const r1 = await api(t, 'GET', `/projects/${id1}/history?limit=200`, admin.l);
+    const items1 = r1.body.items as Ext[];
+    const imported1 = items1.filter((i) => i.importId === importId);
+    expect(imported1).toHaveLength(6);
+    expect(imported1.every((i) => i.importTaskCount === 5)).toBe(true);
+    expect(items1.filter((i) => i.importId === null)).toHaveLength(1);
+    expect(items1.find((i) => i.importId === null)!.importTaskCount).toBeNull();
+    // プロジェクト 2：2 件（プロジェクトごとの件数。取り込み全体の 7 ではない）。
+    const r2 = await api(t, 'GET', `/projects/${id2}/history`, admin.l);
+    expect((r2.body.items as Ext[]).map((i) => i.importTaskCount)).toEqual([2, 2]);
+
+    // ページに依らない：1 件ずつ読んでも、取り込みの行は常に 5。
+    const page = await api(t, 'GET', `/projects/${id1}/history?limit=2&offset=3`, admin.l);
+    const pageItems = page.body.items as Ext[];
+    expect(pageItems).toHaveLength(2);
+    for (const i of pageItems) expect(i.importTaskCount).toBe(i.importId === null ? null : 5);
+    // 絞り込み（工程の行だけ）でも、数えるのはタスクの数。
+    const proc = await api(t, 'GET', `/projects/${id1}/history?entityType=process`, admin.l);
+    expect((proc.body.items as Ext[]).map((i) => i.importTaskCount)).toEqual([5]);
+    // 取り込んだタスクの #39 では数えない（SEC-105。常に null）。
+    const first = await t.owner.task.findFirstOrThrow({ where: { projectId: id1, name: '一-0' } });
+    const h39 = await api(t, 'GET', `/tasks/${first.id}/history`, admin.l);
+    expect((h39.body.items as Ext[]).map((i) => i.importTaskCount)).toEqual([null]);
+    expect((h39.body.items as Ext[]).map((i) => i.importId)).toEqual([importId]);
   });
 });

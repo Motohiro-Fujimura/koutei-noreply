@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { POLL_INTERVAL_MS } from '../shared';
 import { ApiError } from './problem';
-import { createQueryClient, pollingOptions, shouldRetry } from './queryClient';
+import * as queryClientModule from './queryClient';
+import { createQueryClient, shouldRetry } from './queryClient';
 
 const err = (status: number) => new ApiError({ status, code: 'X', title: 't' });
 
@@ -18,12 +19,8 @@ describe('TanStack Query の既定', () => {
     expect(createQueryClient().getDefaultOptions().mutations?.retry).toBe(false);
   });
 
-  it('ポーリングは 20 秒間隔、失敗が続くと延ばし、裏のタブでは止める', () => {
+  it('定期の取り直しは useSyncPoll だけが持つ（20 秒間隔。SEC-096 ②：印のない共通オプションを残さない）', () => {
     expect(POLL_INTERVAL_MS).toBe(20_000);
-    expect(pollingOptions.refetchInterval({ state: { fetchFailureCount: 0 } })).toBe(20_000);
-    expect(pollingOptions.refetchInterval({ state: { fetchFailureCount: 1 } })).toBe(40_000);
-    expect(pollingOptions.refetchInterval({ state: { fetchFailureCount: 5 } })).toBe(60_000);
-    expect(pollingOptions.refetchIntervalInBackground).toBe(false);
-    expect(pollingOptions.refetchOnWindowFocus).toBe(true);
+    expect(Object.keys(queryClientModule)).not.toContain('pollingOptions');
   });
 });

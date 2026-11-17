@@ -69,7 +69,7 @@ export function generate(
       progress: status.isDone ? 100 : status.id === 's-doing' ? Math.floor(r() * 9) * 10 + 10 : 0,
       plannedAssignee: { id: `u-${i % 5}`, displayName: ASSIGNEES[i % 5] ?? '' },
       projectIsArchived: false,
-      seq: i,
+      order: i,
     });
   }
   return { items, processes };

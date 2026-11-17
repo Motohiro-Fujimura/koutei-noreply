@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { jsonResponse, makeSession, problemResponse } from '../test/helpers';
-import { apiFetch, apiPath, fetchSession, onUnauthenticated } from './client';
+import {
+  apiDownload,
+  apiFetch,
+  apiPath,
+  fetchSession,
+  fileNameFromDisposition,
+  onUnauthenticated,
+} from './client';
 import { getCsrfToken, setCsrfToken } from './csrf';
 import { getForcedLoginNotice, setForcedLoginNotice } from './loginNotice';
 import { ApiError } from './problem';
@@ -196,5 +203,51 @@ describe('apiPath（パスの部品の符号化。SEC-073）', () => {
     expect(() => apiPath`/tasks/${'a'}/${'..'}`).toThrow();
     // 点を含むだけの値は通す
     expect(apiPath`/x/${'a.b'}/${'...'}`).toBe('/x/a.b/...');
+  });
+});
+
+describe('apiDownload（CSV 出力。#58）', () => {
+  it('Accept に text/csv を指定し、本文をファイルとして受け取る。名前は Content-Disposition から', async () => {
+    const fetchMock = vi.fn(
+      async (..._args: unknown[]) =>
+        new Response('"a"\r\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="tasks-20261114-1530.csv"',
+          },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const file = await apiDownload('/tasks/export', { query: { projectId: ['a', 'b'] } });
+    expect(file.fileName).toBe('tasks-20261114-1530.csv');
+    expect(await file.blob.text()).toBe('"a"\r\n');
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe('/api/v1/tasks/export?projectId=a&projectId=b');
+    expect(headersOf(fetchMock.mock.calls[0])['Accept']).toContain('text/csv');
+  });
+
+  it('失敗の応答は apiFetch と同じ ApiError。CSV でない成功の応答も ApiError にする', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => problemResponse(404, 'NOT_FOUND')),
+    );
+    await expect(apiDownload('/tasks/export')).rejects.toMatchObject({ status: 404 });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }),
+      ),
+    );
+    await expect(apiDownload('/tasks/export')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('ファイル名は英数字・「.」「_」「-」だけを受け付ける（パス・制御文字・隠しファイルは使わない）', () => {
+    expect(fileNameFromDisposition('attachment; filename="tasks-1.csv"')).toBe('tasks-1.csv');
+    expect(fileNameFromDisposition('attachment; filename="../x.csv"')).toBeNull();
+    expect(fileNameFromDisposition('attachment; filename="a b.csv"')).toBeNull();
+    expect(fileNameFromDisposition('attachment; filename=".hidden"')).toBeNull();
+    expect(fileNameFromDisposition('attachment')).toBeNull();
+    expect(fileNameFromDisposition(null)).toBeNull();
   });
 });

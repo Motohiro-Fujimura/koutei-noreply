@@ -12,3 +12,35 @@ export const fetchTaskHistory = (taskId: string, offset: number, signal?: AbortS
     query: { limit: HISTORY_PAGE, offset },
     signal,
   });
+
+/** プロジェクトの変更履歴（API #40。管理者だけ）：100件ずつ（設計 7.12） */
+export const PROJECT_HISTORY_PAGE = 100;
+
+export interface ProjectHistoryFilter {
+  from: string;
+  to: string;
+  operation: string;
+  /** 操作者（利用者 ID。空は指定なし） */
+  actorId: string;
+}
+
+export const projectHistoryKey = (projectId: string, f: ProjectHistoryFilter) =>
+  ['project', projectId, 'history', f] as const;
+
+export const fetchProjectHistory = (
+  projectId: string,
+  f: ProjectHistoryFilter,
+  offset: number,
+  signal?: AbortSignal,
+) =>
+  apiFetch<HistoryPage>(apiPath`/projects/${projectId}/history`, {
+    query: {
+      limit: PROJECT_HISTORY_PAGE,
+      offset,
+      from: f.from || undefined,
+      to: f.to || undefined,
+      operation: f.operation || undefined,
+      actorId: f.actorId || undefined,
+    },
+    signal,
+  });

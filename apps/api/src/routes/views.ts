@@ -117,6 +117,13 @@ export function registerViewRoutes(app: FastifyInstance, s: AuthServices): void 
         });
         return { cursor, rows, processes };
       });
+      // 応答の中だけの順位（SEC-095）：seq の昇順に 0 から振る。seq 自体は応答に含めない（全体共通の連番は、
+      // 見えない範囲のタスクの件数の手がかりになる）。seq は bigint で、比較だけに使う。
+      const orderOf = new Map<string, number>(
+        [...rows]
+          .sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0))
+          .map((r, i) => [r.id, i] as const),
+      );
       // プロジェクトの並び（タスクの並びの出現順）→ 工程の並び順
       const projectOrder = new Map<string, number>();
       for (const r of rows)
@@ -138,7 +145,7 @@ export function registerViewRoutes(app: FastifyInstance, s: AuthServices): void 
           projectId: r.projectId,
           projectName: r.project.name,
           projectIsArchived: r.project.isArchived,
-          seq: Number(r.seq), // bigint。20,000 件規模では Number の安全な範囲に収まる
+          order: orderOf.get(r.id) ?? 0,
           processId: r.processId,
           name: r.name,
           plannedStartDate: dateOrNull(r.plannedStartDate),

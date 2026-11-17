@@ -1,8 +1,9 @@
 import { authMessages } from './auth';
 import { commonMessages } from './common';
+import { csvImportMessages } from './csvImport';
 import { dashboardMessages } from './dashboard';
 import { ganttMessages } from './gantt';
-import { historyMessages } from './history';
+import { historyMessages, projectHistoryMessages } from './history';
 import { noticeMessages } from './notices';
 import { projectMessages } from './projects';
 import { settingsMessages } from './settings';
@@ -16,6 +17,7 @@ export const messages = {
   auth: authMessages,
   users: userMessages,
   common: commonMessages,
+  csvImport: csvImportMessages,
   projects: projectMessages,
   settings: settingsMessages,
   notices: noticeMessages,
@@ -24,6 +26,7 @@ export const messages = {
   dashboard: dashboardMessages,
   sync: syncMessages,
   history: historyMessages,
+  projectHistory: projectHistoryMessages,
   skipToMain: '本文へ移動',
   loading: '読み込み中です',
   nav: {

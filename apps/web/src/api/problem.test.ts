@@ -87,3 +87,39 @@ describe('parseErrorResponse（RFC 9457 + code）', () => {
     expect(error.status).toBe(0);
   });
 });
+
+describe('CSV_VALIDATION_FAILED の拡張（RV5-001）', () => {
+  it('errorCount・errorsTruncated を読む。型の違う値は無視する', async () => {
+    const ok = await parseErrorResponse(
+      new Response(
+        JSON.stringify({
+          type: 't',
+          title: 'x',
+          status: 400,
+          code: 'CSV_VALIDATION_FAILED',
+          errors: [],
+          errorCount: 12000,
+          errorsTruncated: true,
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    );
+    expect(ok.errorCount).toBe(12000);
+    expect(ok.errorsTruncated).toBe(true);
+    const bad = await parseErrorResponse(
+      new Response(
+        JSON.stringify({
+          type: 't',
+          title: 'x',
+          status: 400,
+          code: 'CSV_VALIDATION_FAILED',
+          errorCount: '3',
+          errorsTruncated: 'yes',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    );
+    expect(bad.errorCount).toBeUndefined();
+    expect(bad.errorsTruncated).toBeUndefined();
+  });
+});

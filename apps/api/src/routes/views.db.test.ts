@@ -123,7 +123,7 @@ describe('#42 GET /views/gantt', () => {
         'projectId',
         'projectName',
         'projectIsArchived',
-        'seq',
+        'order',
         'processId',
         'name',
         'plannedStartDate',
@@ -262,9 +262,42 @@ describe('RV4-005：登録順は seq（同じ時刻に作った行でも、作�
     expect(desc.body.items.map((i: { name: string }) => i.name)).toEqual([...names].reverse());
     const gantt = await api(t, 'GET', `/views/gantt?projectId=${pid}`, member.l);
     expect(gantt.body.items.map((i: { name: string }) => i.name)).toEqual(names);
-    const seqs = gantt.body.items.map((i: { seq: number }) => i.seq);
-    expect(seqs).toEqual(rows.map((r) => Number(r.seq)));
-    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs); // 増える順
+    // SEC-095：全体共通の seq は返さず、応答の中の順位（0 始まり。seq の昇順）を返す。
+    expect(gantt.body.items.every((i: Record<string, unknown>) => !('seq' in i))).toBe(true);
+    const orders = gantt.body.items.map((i: { order: number }) => i.order);
+    expect(orders).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it('SEC-095：order は応答の中だけの順位。見えない範囲のタスクが間に入っても飛ばない（0 から連続）。表の並びと違っても seq の昇順', async () => {
+    // 担当者の見える範囲は自分のプロジェクトだけ。間に、見えないプロジェクト（管理者だけが見える）のタスクを作る。
+    const visibleA = await newProject([member], `Z-${uniqueName('見')}`);
+    const hidden = await newProject([], uniqueName('隠'));
+    const visibleB = await newProject([member], `A-${uniqueName('見')}`);
+    const first = await mk(visibleA, { name: '先に登録' }); // seq が小さいが、プロジェクト名が後ろ
+    await mk(hidden, { name: '見えない1' });
+    await mk(hidden, { name: '見えない2' });
+    const second = await mk(visibleB, { name: '後に登録' }); // seq が大きいが、プロジェクト名が前
+    const r = await api(
+      t,
+      'GET',
+      `/views/gantt?projectId=${visibleA}&projectId=${visibleB}`,
+      member.l,
+    );
+    const items = r.body.items as { id: string; order: number }[];
+    // 並びはプロジェクト名順（A- → Z-）。order は登録順（seq の昇順）の順位で、0 と 1（間の見えないタスクを数えない）。
+    expect(idsOf(items)).toEqual([second, first]);
+    expect(items.map((i) => i.order)).toEqual([1, 0]);
+    // 管理者は見えないタスクも含めて見る（絞らない）が、順位は応答の中で 0 から連続する。
+    const all = await api(
+      t,
+      'GET',
+      `/views/gantt?projectId=${visibleA}&projectId=${hidden}&projectId=${visibleB}`,
+      admin.l,
+    );
+    const orders = (all.body.items as { order: number }[])
+      .map((i) => i.order)
+      .sort((a, b) => a - b);
+    expect(orders).toEqual([0, 1, 2, 3]);
   });
 });
 

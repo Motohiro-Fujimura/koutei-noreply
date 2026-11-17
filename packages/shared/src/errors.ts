@@ -147,14 +147,10 @@ export const problemDetailsSchema = z.looseObject({
   errors: z.array(z.union([fieldErrorSchema, csvRowErrorSchema])).optional(),
   conflict: z.unknown().optional(),
   retryAfterSeconds: z.number().int().optional(),
+  /** #59 CSV_VALIDATION_FAILED の拡張：誤りの総数と、errors が先頭の一部だけか（RV5-001）。 */
+  errorCount: z.number().int().optional(),
+  errorsTruncated: z.boolean().optional(),
 });
 export type ProblemDetails = z.infer<typeof problemDetailsSchema>;
 
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json; charset=utf-8';
-
-/**
- * CSV の行ごとのエラーコード（API 5.4）のうち、共有で使うもの。取り込みのインクリメントで全体を拡張する。
- * TEXT_INVALID_CHAR：1行の列に改行・制御文字がある（改行を許す列は memo だけ。設計 v0.5）。
- */
-export const CSV_ROW_ERROR_CODES = ['TEXT_INVALID_CHAR'] as const;
-export type CsvRowErrorCode = (typeof CSV_ROW_ERROR_CODES)[number];

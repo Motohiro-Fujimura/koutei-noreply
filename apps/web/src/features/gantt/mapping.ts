@@ -256,11 +256,11 @@ export function rangeLabel(start: Date, end: Date): string {
   return `${fmtMD(start)}〜${fmtMD(end)}（${diffDays(start, end) + 1}日間）`;
 }
 
-/** 登録順（#42 の `seq`） */
-const seqOf = (t: GanttItem): number => t.seq;
+/** 応答の中の登録順の順位（#42 の `order`。0 始まり。SEC-095） */
+const orderOf = (t: GanttItem): number => t.order;
 
 /**
- * 「日付未設定」欄の並び：プロジェクト（受け取った順）→ 工程（設定の並び順。工程なしは末尾）→ 登録順（#42 の seq。
+ * 「日付未設定」欄の並び：プロジェクト（受け取った順）→ 工程（設定の並び順。工程なしは末尾）→ 登録順（#42 の order。
  * 設計 7.8.2・API #42。RV4-005）。同じ工程の中は、API が返した順（登録順）を保つ。
  */
 export function sortUndated(
@@ -283,7 +283,7 @@ export function sortUndated(
           (b.t.processId === null
             ? Number.MAX_SAFE_INTEGER
             : (processIndex.get(b.t.processId) ?? 0)) ||
-        seqOf(a.t) - seqOf(b.t) ||
+        orderOf(a.t) - orderOf(b.t) ||
         a.order - b.order,
     )
     .map((x) => x.t);

@@ -33,8 +33,11 @@ export const ganttItemSchema = z.object({
   projectName: z.string(),
   /** アーカイブ中のプロジェクトの棒は閲覧だけ（画面が動かせないようにする。RV4-007。キーの追加で互換あり）。 */
   projectIsArchived: z.boolean(),
-  /** 登録順（tasks.seq。0007）。「日付未設定」欄の並び（プロジェクト → 工程 → seq）に画面が使う。 */
-  seq: z.number().int(),
+  /**
+   * 応答の中だけの登録順の順位（0 始まり。tasks.seq の昇順に採番）。「日付未設定」欄の並び（プロジェクト → 工程 → order）に
+   * 画面が使う。全体共通の連番 seq は返さない（見えない範囲のタスクの件数が推測されるため。SEC-095）。
+   */
+  order: z.number().int().min(0),
   processId: z.string().nullable(),
   name: z.string(),
   plannedStartDate: z.string().nullable(),
@@ -145,6 +148,8 @@ export const projectHistoryQuerySchema = z
     ...pageQuerySchemaParts({ defaultLimit: HISTORY_LIMIT.default, maxLimit: HISTORY_LIMIT.max }),
     entityType: z.enum(HISTORY_ENTITY_TYPES, { error: 'INVALID_FORMAT' }).optional(),
     taskId: uuidSchema.optional(),
+    /** 操作者で絞る（RV5-002・W5-16）。 */
+    actorId: uuidSchema.optional(),
     operation: z.enum(HISTORY_OPERATIONS, { error: 'INVALID_FORMAT' }).optional(),
     from: dateOnlySchema.optional(),
     to: dateOnlySchema.optional(),
@@ -162,11 +167,22 @@ export const historyEntrySchema = z.object({
   occurredAt: z.string(),
   actor: userRefSchema,
   operation: z.enum(HISTORY_OPERATIONS),
-  entity: z.object({ type: z.enum(HISTORY_ENTITY_TYPES), id: z.string(), name: z.string() }),
+  entity: z.object({
+    type: z.enum(HISTORY_ENTITY_TYPES),
+    id: z.string(),
+    name: z.string(),
+    /** その対象が今、削除済み（論理削除）か。履歴から消えた対象も削除済みとして扱う。 */
+    isDeleted: z.boolean(),
+  }),
   field: z.string().nullable(),
   oldValue: z.string().nullable(),
   newValue: z.string().nullable(),
   importId: z.string().nullable(),
+  /**
+   * CSV 取り込みで作られた行のとき、その取り込みで **この行のプロジェクトに** 登録したタスクの総数（読み込んだページによらない）。
+   * 取り込みでない行は null。#39（タスクの履歴）では常に null（SEC-105）。
+   */
+  importTaskCount: z.number().int().nullable(),
 });
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 

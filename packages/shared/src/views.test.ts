@@ -110,6 +110,12 @@ describe('変更履歴のクエリ（API 4.6）', () => {
       'operation:INVALID_FORMAT',
     ]);
     expect(failures(projectHistoryQuerySchema, { taskId: 'x' })).toEqual(['taskId:INVALID_FORMAT']);
+    // 操作者で絞る（RV5-002）。UUID 以外は 400。
+    expect(failures(projectHistoryQuerySchema, { actorId: ID })).toBeNull();
+    expect(failures(projectHistoryQuerySchema, { actorId: 'x' })).toEqual([
+      'actorId:INVALID_FORMAT',
+    ]);
+    expect(failures(taskHistoryQuerySchema, { actorId: ID })).toEqual(['actorId:UNKNOWN_FIELD']);
     expect(failures(projectHistoryQuerySchema, { from: '2026-02-30' })).toEqual([
       'from:INVALID_FORMAT',
     ]);

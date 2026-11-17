@@ -32,6 +32,7 @@ import {
   newAdmin,
   newUser,
   uniqueName,
+  uploadCsv,
   type Actor,
 } from '../test-support/api.js';
 
@@ -76,6 +77,15 @@ beforeAll(async () => {
     name: '権限表のタスク',
   });
   const target = await newUser(t, 'member'); // ユーザー管理の対象（何も変更しない要求だけを送る）
+  // CSV の取り込み（#60〜#63 の対象。管理者本人のもの。#63 の試験で破棄される）
+  const imported = await uploadCsv(
+    t,
+    actors.admin.l,
+    ['案件区分,案件名,タスク', `${category.name},${uniqueName('権限表取込')},取り込み`, ''].join(
+      '\n',
+    ),
+  );
+  expect(imported.status, JSON.stringify(imported.body)).toBe(201);
   ids = {
     projectId,
     processId: process.body.id as string,
@@ -84,6 +94,7 @@ beforeAll(async () => {
     noticeId: notice.body.id as string,
     taskId: task.body.id as string,
     userId: target.user.id,
+    importId: imported.body.id as string,
   };
 });
 afterAll(async () => {
@@ -105,11 +116,13 @@ function resolve(entry: PermissionEntry, existing: boolean): string {
         ? 'taskId'
         : p.startsWith('/users')
           ? 'userId'
-          : p.startsWith('/settings/statuses')
-            ? 'statusId'
-            : p.startsWith('/settings/categories')
-              ? 'categoryId'
-              : 'noticeId';
+          : p.startsWith('/csv-imports')
+            ? 'importId'
+            : p.startsWith('/settings/statuses')
+              ? 'statusId'
+              : p.startsWith('/settings/categories')
+                ? 'categoryId'
+                : 'noticeId';
   const path = p.replace('{id}', target(idKind)).replace('{userId}', NO_SUCH);
   // #57 GET /sync は since が必須（クエリ）。ほかの GET は空のクエリで通る。
   return entry.id === 57 ? `${path}?since=0` : path;
@@ -340,9 +353,9 @@ describe('SEC-072：登録した全ルートの宣言は、権限表（policyFor
     expect(LEGACY_ROUTE_POLICIES.size).toBe(0);
   });
 
-  it('権限表に載せた番号は、API 一覧（66本）のうち実装済みの分。未実装の番号（#58〜#63）は載せていない', () => {
+  it('権限表に載せた番号は、API 一覧（66本）のすべて。載っていない番号はない（インクリメント5で #58〜#63 を加えた）', () => {
     const have: number[] = PERMISSIONS.map((e) => e.id).sort((a, b) => a - b);
     const missing = Array.from({ length: 66 }, (_, i) => i + 1).filter((n) => !have.includes(n));
-    expect(missing).toEqual([58, 59, 60, 61, 62, 63]);
+    expect(missing).toEqual([]);
   });
 });

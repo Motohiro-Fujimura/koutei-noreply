@@ -47,8 +47,8 @@ export const FORBIDDEN_CHARS_SINGLE_LINE =
   // \u9078\u629E\u80A2\u3068\u3057\u3066\u5225\u306B\u66F8\u304F\u3002
   /[\p{Cf}\u2028\u2029\u115F\u1160\u2800\u3164\uFFA0\u{E0000}-\u{E007F}]|\u034F|\u17B4|\u17B5/u;
 
-/** 制御文字・不可視文字を含むか（複数行かどうかで集合が変わる）。 */
-function hasForbiddenChars(s: string, multiline: boolean): boolean {
+/** 制御文字・不可視文字を含むか（複数行かどうかで集合が変わる）。CSV の取り込み（TEXT_INVALID_CHAR）も同じ関数を使う。 */
+export function hasForbiddenChars(s: string, multiline: boolean): boolean {
   return (
     CONTROL_CHARS.test(s) ||
     (multiline ? FORBIDDEN_CHARS_MULTILINE : FORBIDDEN_CHARS_SINGLE_LINE).test(s)

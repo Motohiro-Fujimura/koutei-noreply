@@ -2,6 +2,7 @@
  * 版管理する表への書き込みトランザクション（詳細設計_データ 2.7(3)、ADR-005、SEC-002）。
  *
  * 規則：
+ *  - CSV の確定（kind: csv-commit）だけは、その前に pg_try_advisory_xact_lock(CSV_COMMIT_LOCK_KEY) を取り、取れなければ 409 IMPORT_IN_PROGRESS。
  *  - 最初に pg_advisory_xact_lock(WRITE_LOCK_KEY) を取り、書き込みを1つずつ順に実行する。
  *    変更番号の採番順＝確定順にして、ポーリングの取りこぼしを防ぐ。
  *  - ロックの待ち 3 秒（lock_timeout）、文の実行 5 秒（statement_timeout。CSV 確定だけ 60 秒）。
@@ -11,7 +12,7 @@
  *    （ロックを持ったまま全員の書き込みを止めないため）。それらはロックを取る前に済ませる。
  *  - 認証の内部の更新（sessions・login_throttles・users の認証用の列）はここを通さない（ロックを取らない）。
  */
-import { WRITE_LIMITS, WRITE_LOCK_KEY } from '@app/shared';
+import { CSV_COMMIT_LOCK_KEY, WRITE_LIMITS, WRITE_LOCK_KEY } from '@app/shared';
 import { AppError } from '../http/app-error.js';
 import type { Prisma, PrismaClient } from './client.js';
 import { findSqlState } from './sql-state.js';
@@ -70,6 +71,13 @@ export function createWriteTransaction(
           // SET LOCAL はトランザクションの終わりで元に戻る。set_config(…, true) と同じで、値を束縛できる。
           await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${WRITE_LIMITS.lockTimeoutMs}ms`}, true)`;
           await tx.$executeRaw`SELECT set_config('statement_timeout', ${`${statementMs}ms`}, true)`;
+          if (kind === 'csv-commit') {
+            // CSV の確定は全体で 1 本（ECS のタスクをまたぐ。RV5-004）。書き込みのロックを待つ前に、取れなければ待たずに断る。
+            const [lock] = await tx.$queryRaw<
+              { locked: boolean }[]
+            >`SELECT pg_try_advisory_xact_lock(${CSV_COMMIT_LOCK_KEY}) AS locked`;
+            if (lock?.locked !== true) throw new AppError('IMPORT_IN_PROGRESS');
+          }
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${WRITE_LOCK_KEY})`;
           return fn(tx);
         },

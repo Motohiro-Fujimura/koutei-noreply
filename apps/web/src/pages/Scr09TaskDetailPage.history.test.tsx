@@ -24,11 +24,12 @@ const entry = (id: number, over: Partial<HistoryEntry> = {}): HistoryEntry => ({
   occurredAt: '2026-11-14T10:32:08+09:00',
   actor: { id: U2, displayName: '担当者B' },
   operation: 'update',
-  entity: { type: 'task', id: TID, name: '設計レビューの実施' },
+  entity: { type: 'task', id: TID, name: '設計レビューの実施', isDeleted: false },
   field: 'status',
   oldValue: '対応中',
   newValue: '対応済み',
   importId: null,
+  importTaskCount: null,
   ...over,
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   INITIAL_CATEGORIES,
   INITIAL_STATUSES,
+  CSV_COMMIT_LOCK_KEY,
   JOB_LOCK_KEY,
   LOGIN_ID_PATTERN,
   WRITE_LIMITS,
@@ -24,6 +25,10 @@ describe('定数', () => {
   });
   it('advisory lock のキーは異なる整数', () => {
     expect(WRITE_LOCK_KEY).not.toBe(JOB_LOCK_KEY);
+    // CSV 確定の専用のロックは、ほかの 2 つと別の値（RV5-004）。
+    expect(CSV_COMMIT_LOCK_KEY).not.toBe(WRITE_LOCK_KEY);
+    expect(CSV_COMMIT_LOCK_KEY).not.toBe(JOB_LOCK_KEY);
+    expect(Number.isSafeInteger(CSV_COMMIT_LOCK_KEY)).toBe(true);
     expect(Number.isSafeInteger(WRITE_LOCK_KEY)).toBe(true);
   });
   it('書き込みの上限は ADR-005 の値', () => {

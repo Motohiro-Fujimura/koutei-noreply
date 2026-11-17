@@ -47,6 +47,10 @@ export const AUDIT_ACTIONS = [
   'settings.due_soon_days.update',
   'notice.create',
   'notice.update',
+  // CSV の出力・取り込み（データ編 2.11。NFR-012・情報の持ち出しの把握）
+  'csv.export',
+  'csv.import.validate',
+  'csv.import.commit',
   // 運用担当者が DB の関数（ops_reset_mfa）で行う第二要素の初期化。アプリは書かない（警報の条件から漏らさないための一覧）。
   'ops.reset_mfa',
 ] as const;
@@ -70,7 +74,7 @@ export interface AuditContext {
 
 /** audit_logs.target_type（varchar(30)）に入れる対象の種類。 */
 export type AuditTargetType =
-  'user' | 'session' | 'project' | 'status' | 'category' | 'setting' | 'notice';
+  'user' | 'session' | 'project' | 'status' | 'category' | 'setting' | 'notice' | 'csv_import';
 
 export interface AuditEntry {
   action: AuditAction;

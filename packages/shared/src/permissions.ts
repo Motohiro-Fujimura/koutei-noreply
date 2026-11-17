@@ -143,6 +143,14 @@ export const PERMISSIONS = [
   { id: 43, method: 'GET', path: '/views/dashboard', ...SCOPED },
   // 20秒ごとのポーリング。無操作60分の判定を延ばさない（NFR-009、ADR-003）。
   { id: 57, method: 'GET', path: '/sync', ...SCOPED, activity: 'none' },
+  // ---- CSV の出力・取り込み（DES-062・063。インクリメント5）。出力は全ロール（メンバーの範囲）、取り込みは管理者だけで
+  //      作った本人だけが扱える（本人かどうかはルートが判定し、他人のものは 404）。確定 #62 は再認証が必須（SEC-007） ----
+  { id: 58, method: 'GET', path: '/tasks/export', ...SCOPED },
+  { id: 59, method: 'POST', path: '/csv-imports', ...ADMIN },
+  { id: 60, method: 'GET', path: '/csv-imports/{id}', ...ADMIN },
+  { id: 61, method: 'PUT', path: '/csv-imports/{id}/assignee-mapping', ...ADMIN },
+  { id: 62, method: 'POST', path: '/csv-imports/{id}/commit', ...ADMIN, reauth: true },
+  { id: 63, method: 'DELETE', path: '/csv-imports/{id}', ...ADMIN },
   // ---- 設定・お知らせ（DES-059。インクリメント2） ----
   { id: 44, method: 'GET', path: '/settings', ...ALL },
   { id: 45, method: 'POST', path: '/settings/statuses', ...ADMIN },

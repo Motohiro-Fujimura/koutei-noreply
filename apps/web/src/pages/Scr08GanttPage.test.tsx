@@ -47,7 +47,7 @@ const item = (id: string, over: Partial<GanttItem> = {}): GanttItem => ({
   progress: 40,
   plannedAssignee: { id: U1, displayName: '担当者A' },
   projectIsArchived: false,
-  seq: 1,
+  order: 0,
   ...over,
 });
 
