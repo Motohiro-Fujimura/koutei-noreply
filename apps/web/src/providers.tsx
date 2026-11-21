@@ -32,6 +32,10 @@ export function AppProviders({
     <MantineProvider
       theme={theme}
       defaultColorScheme="light"
+      // CSP（style-src 'self'）のため、実行時の <style> の差し込みをやめ、同じ内容を
+      // generated/mantine-theme.css（main.tsx で読む。mantineStaticCss.test.tsx が一致を確認）にする。
+      withCssVariables={false}
+      withGlobalClasses={false}
       {...(testEnv ? { env: 'test' as const } : {})}
     >
       <Notifications position="bottom-right" autoClose={4000} zIndex={300} />

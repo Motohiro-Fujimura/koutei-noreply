@@ -6,9 +6,15 @@
  * - 受信するエラー本文の型（ProblemDetails・FieldError）は、将来コードが増えても壊れないよう
  *   code を文字列で受ける緩い型にしている（詳細設計 API 2.4：未知の値は無視する）。
  */
-import { ERROR_CODES, type ErrorCode as KnownErrorCode, type UserRole } from '@app/shared';
+import {
+  ENROLL_CODE_LENGTH,
+  ERROR_CODES,
+  STRONG_ENROLL_CODE_LENGTH,
+  type ErrorCode as KnownErrorCode,
+  type UserRole,
+} from '@app/shared';
 
-export { ERROR_CODES };
+export { ENROLL_CODE_LENGTH, ERROR_CODES, STRONG_ENROLL_CODE_LENGTH };
 export type { KnownErrorCode };
 export type Role = UserRole;
 

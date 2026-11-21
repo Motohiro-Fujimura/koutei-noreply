@@ -4,7 +4,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sessionSchema } from '@app/shared';
-import { base32Encode, decryptTotpSecret } from '../auth/crypto.js';
+import { asBytes, base32Encode, decryptTotpSecret } from '../auth/crypto.js';
+import { generateStrongEnrollmentCode, hashEnrollmentCodeSha256 } from '../auth/enroll-code.js';
 import { totpCodeForStep, stepAt } from '../auth/totp.js';
 import {
   advance,
@@ -619,6 +620,38 @@ describe('#6 POST /auth/mfa/enroll と #7 /auth/mfa/enroll/confirm（登録コ�
       409,
       'MFA_ALREADY_ENROLLED',
     );
+  });
+
+  it('運用 CLI の登録コード（鍵を使わない SHA-256・印つき 33 バイト）でも登録できる。誤りは失敗に数える（SEC-107）', async () => {
+    const { u, l } = await pendingAdmin();
+    const code = generateStrongEnrollmentCode();
+    await t.owner.user.update({
+      where: { id: u.id },
+      data: { mfaEnrollCodeHash: asBytes(hashEnrollmentCodeSha256(code)) },
+    });
+    // 旧方式（アプリの HMAC）のコードでは通らない
+    expectProblem(
+      await post('/mfa/enroll', l, { enrollmentCode: ENROLL_CODE }),
+      401,
+      'MFA_ENROLLMENT_CODE_INVALID',
+    );
+    // 1 文字違いは通らない
+    const wrong = `${code.slice(0, -1)}${code.endsWith('A') ? 'B' : 'A'}`;
+    expectProblem(
+      await post('/mfa/enroll', l, { enrollmentCode: wrong }),
+      401,
+      'MFA_ENROLLMENT_CODE_INVALID',
+    );
+    // 正しいコード（小文字・前後の空白でも）
+    const e = await post('/mfa/enroll', l, { enrollmentCode: ` ${code.toLowerCase()} ` });
+    expect(e.status).toBe(200);
+    const secret = await storedSecret(u);
+    const c = await post('/mfa/enroll/confirm', l, {
+      code: totpCodeForStep(secret, stepAt(t.clock.now().getTime())),
+    });
+    expect(c.status).toBe(200);
+    const done = await t.owner.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(done.mfaEnrollCodeHash).toBeNull();
   });
 
   it('登録コードがない管理者（登録コードなし・第二要素なし）は、登録を拒否される。秘密は作られない（SEC-049 ②）', async () => {

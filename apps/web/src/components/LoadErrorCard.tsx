@@ -6,6 +6,7 @@ import { CopyButton } from './CopyButton';
 /**
  * 取得失敗の表示（設計 6.1）。該当の領域を置き換えるカード。要求 ID を小さく（コピーできる）示す。
  * 通信できなかった場合は、入力が残っている旨の通信の文言にする。
+ * 回数制限（429）のときは、待ってから押し直す案内にする（要求 ID は 5xx のときだけ意味があるが、あれば出す）。
  */
 export function LoadErrorCard({
   message,
@@ -17,9 +18,10 @@ export function LoadErrorCard({
   onRetry: () => void;
 }) {
   const requestId = isApiError(error) ? error.requestId : undefined;
+  const rateLimited = isApiError(error) && error.status === 429;
   return (
     <div className="error-card" role="alert">
-      <Text>{message}</Text>
+      <Text>{rateLimited ? messages.error.rateLimited : message}</Text>
       {requestId ? (
         <Text size="sm" component="div">
           {messages.error.requestId}：<code className="request-id">{requestId}</code>{' '}

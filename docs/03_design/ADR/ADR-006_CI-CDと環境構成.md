@@ -5,6 +5,8 @@
 - 更新：2026-11-14 マイグレーションの実行場所を ADR-010 に具体化（設計セキュリティ確認 SEC-010）
 - 更新：2026-11-15 dev の DB の置き場所を実態に合わせて追記（インクリメント0のコードレビュー RV0-018。決定の変更ではない）
 - 更新：2026-11-16 本番では環境変数 `BUILD_ID` を必須とし、デプロイの設定に含める（インクリメント4のセキュリティ監査 3.2・7章。PMO の決定〔発注者の一任により、発注者に代わって決定〕。決定の変更ではなく、デプロイの設定の追加。インクリメント7で devops-engineer が反映）
+- 更新：2026-11-19 末尾の追記案（承認待ち）を、インクリメント6・7 のレビュー（RV6-001・002・004、RV7-010、SEC-106・115・122）への発注者と PMO の決定で改訂した（画面のビルド ID の一本化、ダイジェストと buildId の分割、Step Functions を使うリリースの手順、画面の配信、CSP の値）。本文はまだ変えていない
+- 更新：2026-11-20 追記案の「リリースの手順」6. に、smoke の起点の決定（RV6-017。フックを推奨、Lambda の権限は smoke のステートマシンだけ、決まるまで段2の後に順番に呼ぶ形を使わない）を加えた。承認待ちのまま
 - 更新：2026-11-14 クラウドを AWS に変更（ADR-001、発注者の指示）したため改訂：Azure への OIDC → AWS IAM ロールへの OIDC、IaC は Bicep → **AWS CDK（TypeScript）**、デプロイスロット → **ECS のブルー/グリーンデプロイ**、環境は **AWS アカウントで分離**
 
 ## 背景
@@ -86,3 +88,63 @@
 - 緊急のセキュリティ修正を稼働時間帯に適用する場合も、ブルー/グリーンで停止をほぼなくせる（停止した時間は稼働率に含める。NFR-023）。
 - CloudFormation の更新が失敗した場合の巻き戻しに時間がかかることがあるため、インフラの変更とアプリのリリースは別のワークフローに分け、インフラの変更は保守時間帯に行う。
 - 出典：ECS のブルー/グリーンデプロイ（https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-blue-green.html）、GitHub Actions の OIDC と AWS（https://docs.github.com/actions/deployment/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services）。
+
+## 追記案（2026-11-18、インクリメント6：devops-engineer。画面のビルド ID と、BUILD_ID の設定漏れの検査）
+
+- **状態：承認待ち**（system-architect の確認、PMO の承認）。設計整合性チェック 18.4 の4・18.5「画面の側のビルド ID（W4-3 ⑥）：インクリメント7のデプロイの設定と一緒に決める（未決）」への案。画面側の実装は frontend-developer（本追記は方式と環境変数の受け渡しだけ）。
+- **2026-11-19 改訂（system-architect）**：インクリメント6・7 のレビュー（`docs/05_review/レビュー記録_インクリメント6・7_コード.md` RV6-001・RV6-002・RV6-004・RV7-010、`_セキュリティ.md` SEC-106・115・122）への決定を反映した。**発注者の決定（2026-11-19）**：migrate・smoke の起動は Step Functions（下の「リリースの手順」。ADR-010 追記案 F）、画面は API のコンテナが同一オリジンで配信（下の「画面の配信」）。**PMO の決定（発注者の一任により、発注者に代わって決定。2026-11-19）**：app 用とジョブ用のダイジェスト・buildId の分割（RV6-001）、画面のビルド ID の方式の一本化（RV7-010。実装メモ W7-10 の案と本追記案の2つの方式を、下の 2. に1つにまとめた）、CSP の値（SEC-122）。**状態は承認待ちのまま**（承認者：PMO・発注者）。
+- **2026-11-19 再改訂（system-architect。インフラ担当の差し戻し対応への PMO の決定）**：smoke は `/sync` の `buildId` を比べず、画面の meta とタスク定義の `BUILD_ID` で確かめる（認証なしの比較用の経路は作らない。4.）。リリースの2段（段1＝jobs の版だけ、段2＝app の版の `cdk deploy` で ECS のブルー/グリーンを起動）を明記し、smoke の起点の推奨をライフサイクルフックにした（stg で確かめてから決める。「リリースの手順」の 5.・6.）。また、ジョブ用のダイジェストの対象に `restore` を加えた（ADR-010 追記案 H）。
+- **決めること**：画面（SPA）が自分のビルド ID を持ち、`GET /sync` の `buildId`（サーバーの `BUILD_ID`）と比べて、違えば「新しい版があります。再読み込みしてください」を出す。現状の「最初に見た `buildId` を基準にする」実装は、デプロイが画面を開いた直後の約20秒に当たると検知できない。
+- **案：同じ ID をイメージのビルド時に1か所で決め、画面のビルドとサーバーの環境変数の両方へ渡す。**
+  1. **ID の決め方**：`main` のビルド（GitHub Actions）が、日付とコミットの短いハッシュ（例 `20261118-ab12cd3`。1〜64文字、`[A-Za-z0-9._-]`）を **1回だけ**作る。同じビルドの出力（イメージのダイジェストと対）として、後続のワークフロー（stg のデプロイ・`production-infra` の承認つきのインフラのワークフロー）へ機械的に渡す（手入力しない）。
+  2. **画面のビルドへ（2026-11-19 一本化。RV7-010）**：Dockerfile の `ARG BUILD_ID` を、画面（Vite）のビルドの環境変数 **`VITE_BUILD_ID`** として渡す。画面には次の **2つ** に同じ値を埋め込む。
+     - (a) **JavaScript の定数 `__BUILD_ID__`**：`vite.config.ts` の `define` で `__BUILD_ID__: JSON.stringify(process.env.VITE_BUILD_ID ?? 'dev')`（型は `src/vite-env.d.ts` に `declare const __BUILD_ID__: string`）。画面は `__BUILD_ID__` を **基準** にし、`GET /sync` の `buildId` と一致しない間は再読み込みを促す。比べる場所は `features/sync/useSyncPoll.ts` の1か所（実装メモ W7-10 ②）。`__BUILD_ID__` が `dev` のとき（開発）は、従来の「最初に見た `buildId`」の方式のまま。`import.meta.env.VITE_BUILD_ID` を画面のコードから直接読まない（参照を `__BUILD_ID__` の1つにする）。
+     - (b) **`index.html` の `<meta name="build-id" content="…">`**：スモークテストが画面の ID を読むため。Vite の HTML の環境変数の置き換え（`index.html` に `%VITE_BUILD_ID%`）か、同じ値を書く小さなプラグインで出す。未設定のときは `dev`。
+     - 試験：`useSyncPoll.test.tsx` に `__BUILD_ID__` を差し替える（`vi.stubGlobal`）試験を足す。ビルドの試験で、`VITE_BUILD_ID` を与えたとき `dist/index.html` の meta と JS の定数が同じ値になることを確かめる。
+  3. **サーバーへ**：同じ ID を CDK のコンテキストとして渡し、タスク定義の環境変数 `BUILD_ID` にする（実装済み：`infra/cdk`。未設定・`dev`・不正な文字・65文字以上は `cdk synth` が失敗する。stg も同じ形で必須にした）。**2026-11-19（RV6-001）：コンテキストは app 用とジョブ用に分ける**（下の「ダイジェストと buildId の分割」）。`app` のタスク定義は `appBuildId`、`smoke` の期待値は `jobsBuildId`。イメージにも `ENV BUILD_ID` を焼き込むかは任意（タスク定義の値が優先）。
+  4. **設定漏れ・取り違えの検査（本追記の「設定漏れを防ぐ検査」）**：~~smoke が (a) `GET /sync` の `buildId`、(b) `index.html` の meta の両方を期待値と比べる~~ → **2026-11-19 再改訂（PMO の決定。インフラ担当の差し戻し対応）：`GET /sync` は認証が要り、`smoke` は秘密（利用者の資格情報）を持たないため、smoke は `/sync` の `buildId` を比べない。認証なしの比較用の経路も作らない**。ビルド ID は次の3つで担保する。
+     - (a) **smoke（画面）**：テスト用リスナー（8443）で、`index.html` の `<meta name="build-id">` が、smoke のタスク定義の環境変数 `BUILD_ID`（期待する ID＝`jobsBuildId`）と一致することを確かめる。一致しなければスモークテストを失敗させ、保守時間帯の切り替えに進まない（旧版へ戻す）。
+     - (b) **タスク定義の `BUILD_ID`**：`app` のタスク定義の `BUILD_ID`（`appBuildId`）は CDK が設定し、未設定・`dev`・不正な値なら `cdk synth` が失敗する（3.）。`appBuildId` と `jobsBuildId` は同じビルドの出力から機械的に渡す（手入力しない）。
+     - (c) **サーバー側の `buildId`**：画面が JS の `__BUILD_ID__` と `/sync` の `buildId` を比べる（従来どおり。2. の (a)）。
+     - これで、画面に焼き込んだ ID と期待する ID の取り違えは smoke が、サーバーの設定漏れは synth が止め、画面とサーバーの食い違いは利用者の画面が検知する。
+- **インフラ側の受け渡し（実装済み。2026-11-19 に分割の修正が要る）**：コンテキスト／環境変数 → タスク定義（`app`・`smoke`）の環境変数 `BUILD_ID`。秘密ではないので Secrets Manager には置かない。画面のビルドへの受け渡し（`ARG BUILD_ID`・`VITE_BUILD_ID`）と `smoke` の比較の実装は、インクリメント7（Dockerfile・画面・スモークテスト）。
+- 影響：デプロイの度に ID が変わるため、ブルー/グリーンの切り替え後は、開いたままの旧画面が次の `/sync`（20秒以内）で再読み込みを促される（意図した動作）。ロールバックで旧版へ戻すと、旧版の画面の ID と旧版のサーバーの ID が一致する。
+
+### ダイジェストと buildId の分割（2026-11-19 追加。RV6-001。PMO の決定〔発注者の一任により、発注者に代わって決定〕）
+
+- CDK のコンテキストを **app 用**（`appImageDigest`・`appBuildId`：`app` のタスク定義だけ）と **ジョブ用**（`jobsImageDigest`・`jobsBuildId`：`migrate`・`smoke`・`purge`・`backup`・`ops`・`restore` のタスク定義）に分ける。どちらも `sha256:`＋64桁の16進数・BUILD_ID の検査（未設定・`dev`・不正な文字で synth が失敗）は従来どおり。2つの組は、同じ `main` のビルドの出力から機械的に渡す（手入力しない。ADR-010 追記案 D）。
+- 試験（devops-engineer）：**ジョブ用のダイジェスト・buildId だけを変えても、`app` のタスク定義（と ECS サービス）が変わらない**こと。逆に app 用だけを変えても、ジョブのタスク定義が変わらないこと。
+- これで、新しいイメージの migrate・smoke だけを先に登録し、マイグレーションの後に app を切り替える手順（下）が成り立つ。
+
+### リリースの手順（2026-11-19 改訂。本文「本番へのリリース」の 2.〜4. の読み替え。RV6-001・RV6-002・SEC-106）
+
+1. 人が `production` environment を承認する（本文の 1. のまま）。
+2. 承認後、リリースのワークフローが prod の ECR にイメージを複製する。
+3. **段1（`production-infra` の承認を経たインフラのワークフロー）**：`jobsImageDigest`・`jobsBuildId` を **新しい版**、`appImageDigest`・`appBuildId` を **稼働中の版のまま**（スタックの現在の値を機械的に引き継ぐ）にして `cdk deploy` する。`migrate`・`smoke` などジョブのタスク定義の新しい版と、その版の ARN を固定した Step Functions のステートマシンの定義が更新される。`app` のタスク定義とサービスは変わらない。
+4. **マイグレーション**：リリースのワークフローが **migrate のステートマシンの `StartExecution`** を呼び、実行の結果（成功・失敗）を待つ（ADR-010 追記案 F。リリースのロールは `ecs:RunTask`・migrate・smoke の `iam:PassRole` を持たない）。失敗なら止める（app はまだ旧版のまま）。マイグレーションは旧版のアプリでも動く形で書く（本文のまま）。
+5. **段2（保守時間帯。同じく `production-infra` の承認の範囲で行う）**：`appImageDigest`・`appBuildId` を新しい版にして `cdk deploy` する。**ECS のブルー/グリーンはこの `cdk deploy`（`app` のタスク定義の版の変更）で始まる**（段1 は jobs の版だけを変え、app のデプロイを起こさない）。`app` のタスク定義の新しい版が登録され、ECS のブルー/グリーンで新しい版のタスクがテスト用のリスナー（8443）に出る。`app` の版の登録・サービスの更新は CDK が行い、リリースのロールは行わない（ADR-010 追記案 F の 3.）。
+6. **スモークテスト**：smoke のステートマシンを起動し、テスト用のリスナーで `index.html` の `build-id` を `jobsBuildId`（＝新しい版）と比べる（上の 4. の (a)。`/sync` は比べない）。失敗なら旧版へ戻す。**起動の起点の推奨（2026-11-19。PMO）：ECS のブルー/グリーンのライフサイクルフック**（テスト用リスナーに新しい版が出た段で、フックが smoke のステートマシンを起動し、その結果でデプロイを続けるか戻すかを決める。段2 の `cdk deploy` が ECS のデプロイの完了を待つ間に smoke が走り、リリースのワークフローが途中で操作しなくてよい）。**stg で確かめてから決める**（未決。フックで動かせない場合は、リリースのワークフローの `StartExecution` を起点にする。どちらでもリリースのロールは `RunTask`・`PassRole` を持たない）。
+   - **2026-11-20 追記（RV6-017。PMO の決定〔発注者の一任により、発注者に代わって決定〕）**：
+     - 推奨はライフサイクルフック（テスト用のリスナーに新しい版が出て、本番の向き先を切り替える **前** の段）。フック用の Lambda のロールの権限は、**smoke のステートマシンの `states:StartExecution`・`DescribeExecution`（資源はその1つの ARN だけ）** と、結果を ECS に返すのに要る最小限だけにする（migrate のステートマシン・`ecs:RunTask`・`iam:PassRole` は持たない）。
+     - **リリースのワークフローを作る前に**、stg でフックからの起動と結果による続行・戻しを確かめて方式を決める。
+     - **決まるまで、段2 の `cdk deploy` の後に smoke を順番に呼ぶ形は使わない**（`cdk deploy` はブルー/グリーンの完了〔向き先の切り替えの後〕まで待つため、順番に呼ぶと smoke が切り替えの後に走り、切り替えの前の確認にならない）。フックで動かせないと分かった場合の代わりの方式（例：テスト用のリスナーに出た段でデプロイを止めて待つ）は、そのときに決め直す。
+7. 本番の向き先の切り替え・待機時間・旧版の停止は本文の 4. のまま。
+
+### 画面の配信（2026-11-19 追加。RV6-004・SEC-115。発注者の決定）
+
+- **画面（`apps/web` のビルドの `dist`）は、API のコンテナ（`app` のタスク）が同一オリジンで配信する**（基本設計 2章・3章の「1コンテナで SPA と API を同一オリジンで配信」の具体化。CloudFront・S3 は使わない〔実装メモ I-18〕）。配信の決まり：
+  | 対象 | 応答 |
+  |------|------|
+  | `index.html`（`/`・SPA のフォールバック） | `Cache-Control: no-cache`（毎回確かめ直す。新しい版がすぐ届く） |
+  | ハッシュ付きの資産（`/assets/…`） | `Cache-Control: public, max-age=31536000, immutable`（長期キャッシュ。基本設計 12.1） |
+  | SPA のフォールバック | `GET`・`HEAD` で、`/api/`・`/healthz` で始まらず、配信するファイルにない経路は `index.html`（200）を返す。**`/assets/` の下にないファイルは 404**（HTML を JS・CSS として長期キャッシュさせない）。`/api/` の下の未知の経路は従来どおり JSON の 404 |
+  | 全応答 | セキュリティヘッダー（CSP・`X-Frame-Options`・`X-Content-Type-Options`・`Referrer-Policy`・COOP・CORP・`Permissions-Policy`、本番は HSTS）を、API・エラー・保守中・404・静的ファイルの **すべて** に付ける（実装メモ B-128 の「画面の HTML を配信する層にも同じ値が必要（devops）」は、同じアプリが配信するため不要になる。I-18 と B-128 の食い違いはこれで解消） |
+  | 圧縮 | gzip／br（NFR-001。事前圧縮でも実行時でもよい） |
+- 担当：backend-developer（静的配信・フォールバック・キャッシュとヘッダーの試験）、frontend-developer（`__BUILD_ID__`・meta）、devops-engineer（Dockerfile〔画面のビルドを同じイメージに入れる〕、entrypoint、`lib/jobs.ts` の仮の値の確定、smoke）。時期：**stg に初めてデプロイする前**（インクリメント7の差し戻しの中）。
+- **Dockerfile と entrypoint（devops-engineer）**：非 root（UID は `lib/jobs.ts` と一致）、ルートは読み取り専用で動くこと。ファミリーごとの ENTRYPOINT は固定のスクリプトで、**許可した引数以外を拒否する**（`migrate` は `deploy` だけ、`purge` は `--hourly` と `--targets` の決められた値だけ、`app`・`smoke`・`backup`・`restore` は引数なし）。拒否したら終了コード 2 で止める（ADR-010 本文 3. の 3.）。試験：知らない引数・`command` の上書きで起動しないこと。
+
+### CSP の値（2026-11-19 追加。SEC-122・RV7-005。PMO の決定〔発注者の一任により、発注者に代わって決定〕）
+
+- 値は **`default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`**（実装メモ W7-1 で全画面が動くことを確かめた値。API の実装の `default-src 'self'`・`base-uri 'self'` を `'none'` に直す）。
+- 値は **`packages/shared` の定数 `CONTENT_SECURITY_POLICY` の1か所**に置き、API のヘッダーと画面の確認スクリプト（`check-csp.mjs`）の両方がこれを読む（別に書かない）。
+- `CSP_REPORT_ONLY=true`（報告だけ）は切り分けの用途に残すが、**本番で有効なときは起動時に warn のログと `securityEvent`（警報の元。名前は backend が `SECURITY_LOG_EVENTS` に足す）を出す**（戻し忘れに気づけるように。RV7-012）。アラームは devops。

@@ -1,0 +1,56 @@
+# インフラ（AWS CDK）の検査：型検査・lint・単体試験（assertions）・cdk-nag つきの cdk synth（ADR-006）。
+# **AWS には接続しない**（資格情報を渡さない。synth は仮の値＝allowPlaceholders で行う）。
+# デプロイ（cdk deploy）・bootstrap・cdk diff はここでは行わない。人の承認後の手順は docs/09_release/環境構成.md。
+# Actions はコミット SHA で固定している（ci.yml と同じ。版はコメント。SEC-046）。
+name: Infra
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/**'
+      - 'docker/**'
+      - '.github/workflows/infra.yml'
+      - 'pnpm-lock.yaml'
+  pull_request:
+    paths:
+      - 'infra/**'
+      - 'docker/**'
+      - '.github/workflows/infra.yml'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cdk:
+    name: CDK（型検査・lint・試験・cdk-nag つき synth）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0 版はルートの packageManager から読む
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @app/infra run typecheck
+      - run: pnpm --filter @app/infra run lint
+      # ci.yml の check ジョブ（ルートの pnpm test）にも infra の試験が含まれ、二重になる。意図して残している：このワークフローは
+      # infra・docker の変更時だけ走り、cdk-nag つきの synth と一緒に、変更の影響を早く・単独で知らせるため（時間は小さい。RV6-014 b）
+      - run: pnpm --filter @app/infra run test
+      # entrypoint のシェルの試験を、Ubuntu（sh は dash）で明示的に実行して、結果を残す（RV6-016）。
+      # イメージの ENV とタスク定義の環境変数を合わせて起動できること、許可していない引数・環境変数の拒否を含む
+      - run: pnpm --filter @app/infra exec vitest run test/entrypoints.test.ts --reporter=verbose
+      - name: シェルが dash であること（Ubuntu の sh）
+        run: readlink -f /bin/sh
+      # stg・prod・組織の3つを合成する（cdk-nag の検査つき。未確認の指摘があれば失敗する）。仮の値は synth 専用
+      - run: pnpm --filter @app/infra run synth
+      # 依存の脆弱性の検査は ci.yml の check ジョブ（pnpm audit --prod。ワークスペース全体）が行う

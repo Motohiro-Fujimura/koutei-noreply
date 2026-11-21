@@ -42,7 +42,11 @@ export function createPwnedChecker(options: {
     } catch (err) {
       // 照会の失敗でログインや初回のパスワード変更ができなくならないよう、認める。値（ハッシュの一部）は出さない。
       options.logger.warn(
-        { errorName: err instanceof Error ? err.name : 'unknown' },
+        // securityEvent：失敗の件数をメトリクスにして、続くときに気づけるようにする（SEC-055 ③）。
+        {
+          securityEvent: 'pwned_check_failed',
+          errorName: err instanceof Error ? err.name : 'unknown',
+        },
         'pwned passwords check failed; falling back to the bundled list only',
       );
       return false;

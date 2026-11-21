@@ -35,6 +35,20 @@ export interface UseSyncPollOptions {
   intervalMs?: number;
 }
 
+/**
+ * 画面に埋め込まれたビルド ID（vite.config.ts の define。環境変数 VITE_BUILD_ID、未設定・計測用ビルドは 'dev'）。
+ * 'dev' のときは比べる相手がないので、最初に受け取った buildId を基準にする（開発・試験用。RV7-010）。
+ */
+export function embeddedBuildId(): string {
+  return typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
+}
+
+/** Retry-After（秒）をミリ秒に。ない・不正なら 0。長すぎる値は5分で打ち切る（取得が止まったままにしない） */
+export function retryAfterToMs(seconds: number | undefined): number {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.min(seconds, 300) * 1000;
+}
+
 function mergeChanges(a: ViewChanges | null, b: ViewChanges): ViewChanges {
   if (!a) return b;
   return {
@@ -46,7 +60,7 @@ function mergeChanges(a: ViewChanges | null, b: ViewChanges): ViewChanges {
 
 /**
  * 変更確認（GET /sync。API 4.8・ADR-005）のポーリング。
- * - 20秒ごと。失敗が1回あれば60秒に延ばし、2回連続で帯（`syncStore`）。裏のタブでは止め、表に戻ったら即時に1回。
+ * - 20秒ごと。失敗が1回あれば60秒に延ばし（429 で Retry-After があれば、その秒数〔最大5分〕が長いほうに）、2回連続で帯（`syncStore`）。裏のタブでは止め、表に戻ったら即時に1回。
  * - 操作に数えられない（`apiFetch` が `/sync` を数えない）。ログイン期限の時刻は `sessionIdleExpiresAt` で更新する。
  * - 設定・お知らせ・名簿・メンバー・開いているタスクは共通で取り直し、ビューは `reflect` に任せる。
  */
@@ -79,6 +93,8 @@ export function useSyncPoll(options: UseSyncPollOptions): void {
     let stopped = false;
     let timer: number | null = null;
     let failures = 0;
+    // 429（回数制限）のとき、サーバーが示した待ち時間（Retry-After。秒）。次の取得までの間隔の下限にする
+    let retryAfterMs = 0;
     let inflight: AbortController | null = null;
     let running = false;
     const base = opt.current.intervalMs ?? POLL_INTERVAL_MS;
@@ -128,6 +144,7 @@ export function useSyncPoll(options: UseSyncPollOptions): void {
         const normalized: SyncResponse = { ...resp, changes };
         const wasFailing = failures >= 2;
         failures = 0;
+        retryAfterMs = 0;
         updateSyncStatus({
           phase: 'idle',
           resuming: false,
@@ -137,8 +154,12 @@ export function useSyncPoll(options: UseSyncPollOptions): void {
         });
         if (resp.sessionIdleExpiresAt) setIdleExpiresAtFromSync(resp.sessionIdleExpiresAt);
         if (resp.buildId) {
-          if (firstBuild.current === null) firstBuild.current = resp.buildId;
-          else if (firstBuild.current !== resp.buildId) updateSyncStatus({ newBuild: true });
+          if (firstBuild.current === null) {
+            // 基準：埋め込みの ID。'dev' のときは最初に受け取った ID
+            const embedded = embeddedBuildId();
+            firstBuild.current = embedded === 'dev' ? resp.buildId : embedded;
+          }
+          if (firstBuild.current !== resp.buildId) updateSyncStatus({ newBuild: true });
         }
         const plan = planSync(normalized, lastToday.current);
         lastToday.current = resp.today;
@@ -167,6 +188,8 @@ export function useSyncPoll(options: UseSyncPollOptions): void {
         // 401 はログイン画面へ移る処理（apiFetch）に任せる。失敗として数えない
         if (!(isApiError(e) && e.status === 401)) {
           failures += 1;
+          retryAfterMs =
+            isApiError(e) && e.status === 429 ? retryAfterToMs(e.retryAfterSeconds) : 0;
           updateSyncStatus({ phase: 'idle', resuming: false, failures, recovered: false });
         } else {
           updateSyncStatus({ phase: 'idle', resuming: false });
@@ -174,7 +197,7 @@ export function useSyncPoll(options: UseSyncPollOptions): void {
       } finally {
         running = false;
       }
-      if (!stopped) schedule(nextDelayMs(failures, base));
+      if (!stopped) schedule(Math.max(nextDelayMs(failures, base), retryAfterMs));
     };
 
     const onVisibility = () => {

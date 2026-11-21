@@ -1,0 +1,29 @@
+{
+  "name": "@app/infra",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AWS CDK（TypeScript）：ネットワーク・ECS・RDS・ALB・監視・バックアップ・権限（ADR-004・006・007・010）。synth・試験は AWS に接続しない",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit",
+    "synth:stg": "cdk synth -c env=stg -c allowPlaceholders=true -c buildId=synth-only -q",
+    "synth:prod": "cdk synth -c env=prod -c allowPlaceholders=true -c buildId=synth-only -q",
+    "synth:org": "cdk synth -c env=org -c allowPlaceholders=true -q",
+    "synth": "pnpm run synth:stg && pnpm run synth:prod && pnpm run synth:org"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.277.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "aws-cdk": "^2.1148.1",
+    "cdk-nag": "^3.0.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  }
+}

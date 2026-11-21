@@ -182,7 +182,13 @@ function Bar({ data, withName }: { data: ITask; withName?: boolean }) {
         </span>
       ) : null}
       {withName ? <bdi>{data.text} </bdi> : null}
-      {data['startUnset'] ? null : `${data.progress ?? 0}%`}
+      {data['startUnset'] ? null : <span className="bar-pct-in">{`${data.progress ?? 0}%`}</span>}
+      {/* 棒が短くて中に入らないときは、棒の右に出す（設計 7.8.3。切り替えは gantt-skin.css の幅の判定）。読み上げは棒の名札にある */}
+      {data['startUnset'] ? null : (
+        <span className="bar-pct-out" aria-hidden="true">
+          {`${data.progress ?? 0}%`}
+        </span>
+      )}
       {data['startUnset'] ? <span className="su-label">{m.bar.startUnset}</span> : null}
     </span>
   );

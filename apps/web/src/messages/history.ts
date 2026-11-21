@@ -85,6 +85,9 @@ export const projectHistoryMessages = {
   /** 読み込み済みが一部のときの［内訳］の注記（W5-18） */
   breakdownPartial: (loaded: number, total: number) =>
     `読み込み済みの ${loaded.toLocaleString('ja-JP')} 件を表示しています（全 ${total.toLocaleString('ja-JP')} 件）。残りは［さらに表示］で読み込めます。`,
+  /** 取り込みの行が続いているとき（RV5-002 の残り） */
+  importRunsOn:
+    'CSV 取り込みの行が続いています。取り込みより前の履歴は、［操作］を「変更」「登録」「削除」などに絞ると、すぐに見られます。',
   breakdown: '内訳',
   hideBreakdown: '内訳を閉じる',
   loading: '変更履歴を読み込み中です',

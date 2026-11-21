@@ -155,7 +155,7 @@ export function MfaEnrollPage() {
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
-              maxLength={24}
+              maxLength={40}
               placeholder="XXXX-XXXX-XXXX-XXXX"
               aria-required
               mb="sm"

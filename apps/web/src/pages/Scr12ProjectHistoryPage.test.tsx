@@ -286,6 +286,44 @@ describe('SCR-12 プロジェクトの変更履歴', () => {
     expect(table).not.toHaveTextContent('読み込み済みの');
   });
 
+  it('大きな取り込みの直後（最後のページが取り込みの行だけで続きがある）：取り込み以外で絞る案内を出す（RV5-002 の残り）', async () => {
+    const mk = (name: string) =>
+      entry({
+        operation: 'import',
+        importId: 'imp-1',
+        importTaskCount: 5000,
+        entity: { type: 'task', id: T2, name, isDeleted: false },
+        ...blank,
+      });
+    setup('admin', {
+      [`GET /projects/${PID}/history`]: () => page([mk('タスクA'), mk('タスクB')], { total: 5100 }),
+    });
+    await screen.findByRole('table', { name: h.tableLabel });
+    expect(screen.getByText(m.importRunsOn)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: h.more })).toBeInTheDocument();
+  });
+
+  it('案内は、最後のページに取り込み以外の行がある・続きがない・「取り込み」で絞っているときは出さない', async () => {
+    const imp = entry({
+      operation: 'import',
+      importId: 'imp-1',
+      importTaskCount: 1,
+      entity: { type: 'task', id: T2, name: 'タスクA', isDeleted: false },
+      ...blank,
+    });
+    // 取り込み以外の行が混ざっている
+    setup('admin', {
+      [`GET /projects/${PID}/history`]: () => page([imp, entry()], { total: 500 }),
+    });
+    await screen.findByRole('table', { name: h.tableLabel });
+    expect(screen.queryByText(m.importRunsOn)).not.toBeInTheDocument();
+    cleanup();
+    // 続きがない（全件を読み込んだ）
+    setup('admin', { [`GET /projects/${PID}/history`]: () => page([imp]) });
+    await screen.findByRole('table', { name: h.tableLabel });
+    expect(screen.queryByText(m.importRunsOn)).not.toBeInTheDocument();
+  });
+
   it('groupRows：同じ取り込みだけをまとめ、ほかは順序を保つ', () => {
     const rows = groupRows([
       entry({ operation: 'import', importId: 'x' }),

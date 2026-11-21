@@ -147,6 +147,26 @@ describe('SCR-09 変更履歴タブ（#39。設計 7.9.5）', () => {
     );
   });
 
+  it('伏せ字（API が返す「（管理者が伏せ字にしました）」）は、メモでも他の項目でもそのまま文字として出す（SEC-093 ②）', async () => {
+    const redacted = '（管理者が伏せ字にしました）';
+    const { user } = setup('member', {
+      [`GET /tasks/${TID}/history`]: () =>
+        page([
+          entry(2, { field: 'memo', oldValue: redacted, newValue: '書き直したメモ' }),
+          entry(1, { field: 'name', oldValue: redacted, newValue: redacted }),
+        ]),
+    });
+    await ready();
+    await openHistory(user);
+    const table = await screen.findByRole('table', { name: h.tableLabel });
+    const memoRow = within(table).getAllByRole('row')[1] as HTMLElement;
+    expect(memoRow).toHaveTextContent(redacted);
+    expect(memoRow).toHaveTextContent('書き直したメモ');
+    expect(within(table).getAllByRole('row')[2]).toHaveTextContent(redacted);
+    // 特別な見た目・操作は付けない（［全文］のボタンも出ない短い文）
+    expect(within(table).queryByRole('button', { name: h.showFull })).not.toBeInTheDocument();
+  });
+
   it('50件ずつ。［さらに表示］で続き（offset）を読み、「N / 全件」を出す', async () => {
     const first = Array.from({ length: 50 }, (_, i) => entry(200 - i));
     const second = Array.from({ length: 20 }, (_, i) => entry(100 - i));

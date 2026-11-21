@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["bin", "lib", "test", "lambda", "*.ts"],
+  "exclude": ["cdk.out", "node_modules"]
+}

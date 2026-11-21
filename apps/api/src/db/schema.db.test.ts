@@ -558,6 +558,8 @@ describe('権限（DES-049）', () => {
     const byName = new Map(r.rows.map((x) => [x.proname, x]));
     expect([...byName.keys()].sort()).toEqual([
       'ops_create_first_admin',
+      'ops_redact_history_value',
+      'ops_replace_name_in_memos',
       'ops_reset_mfa',
       'purge_expired_audit_logs',
       'purge_expired_change_histories',
@@ -576,6 +578,10 @@ describe('権限（DES-049）', () => {
     );
     expect(byName.get('ops_reset_mfa')?.owner).toBe('app_owner');
     expect(byName.get('ops_reset_mfa')?.grantees.sort()).toEqual(['app_ops', 'app_owner']); // 0006
+    for (const fn of ['ops_redact_history_value', 'ops_replace_name_in_memos']) {
+      expect(byName.get(fn)?.owner, fn).toBe('app_owner');
+      expect(byName.get(fn)?.grantees.sort(), fn).toEqual(['app_ops', 'app_owner']); // 0008
+    }
   });
 
   it('app_purge は CREATE 権限を持たず、app_user は app_purge のメンバーではない', async () => {
@@ -883,6 +889,47 @@ describe('第二要素の初期化 ops_reset_mfa（0006。SEC-025・SEC-009）',
     });
   });
 
+  it('登録コードの保存値は、HMAC の 32 バイトか、印 0x01 つきの SHA-256 の 33 バイトだけ（0009。SEC-107）', async () => {
+    await inTx(owner, async () => {
+      await noOtherAdmins();
+      const target = await admin({ enrolled: true });
+      const call = (hash: Buffer) =>
+        asOps(() => failCode(owner, `SELECT ops_reset_mfa($1, 'x', $2)`, [target, hash]));
+      const sha = Buffer.concat([Buffer.from([1]), Buffer.alloc(32, 9)]);
+      expect(await call(Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 9)]))).toBe('22023'); // 知らない印
+      expect(await call(Buffer.concat([sha, Buffer.from([0])]))).toBe('22023'); // 34 バイト
+      expect(await call(Buffer.alloc(31))).toBe('22023');
+      expect(await call(sha)).toBe('no-error');
+      const row = await owner.query<{ h: Buffer }>(
+        `SELECT mfa_enroll_code_hash AS h FROM users WHERE id = $1`,
+        [target],
+      );
+      expect(row.rows[0]?.h.equals(sha)).toBe(true);
+    });
+  });
+
+  it('ops_create_first_admin も同じ形の保存値を受け付ける（0009）', async () => {
+    await inTx(owner, async () => {
+      await noOtherAdmins();
+      const pw = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA';
+      const call = async (hash: Buffer) => {
+        await owner.query('SET LOCAL ROLE app_bootstrap');
+        try {
+          return await failCode(
+            owner,
+            `SELECT ops_create_first_admin($1, '最初の管理者', $2, $3)`,
+            [`b9-${randomUUID().slice(0, 8)}`, pw, hash],
+          );
+        } finally {
+          await owner.query('RESET ROLE');
+        }
+      };
+      expect(await call(Buffer.concat([Buffer.from([2]), Buffer.alloc(32)]))).toBe('P0001');
+      expect(await call(Buffer.alloc(33))).toBe('P0001');
+      expect(await call(Buffer.concat([Buffer.from([1]), Buffer.alloc(32, 5)]))).toBe('no-error');
+    });
+  });
+
   it('実行できるのは app_ops だけ（app_user・app_bootstrap は 42501）', async () => {
     const call = `SELECT ops_reset_mfa($1, 'x', $2)`;
     await inTx(owner, async () => {
@@ -895,6 +942,339 @@ describe('第二要素の初期化 ops_reset_mfa（0006。SEC-025・SEC-009）',
     // app_user は別の接続（app_user のログイン）で確かめる。関数の存在・対象の有無によらず権限の検査が先
     await inTx(app, async () => {
       expect(await failCode(app, call, [randomUUID(), codeHash])).toBe('42501');
+    });
+  });
+});
+
+describe('運用の関数 ops_redact_history_value・ops_replace_name_in_memos（0008。SEC-093 ②・B-101）', () => {
+  const REDACTED = '（管理者が伏せ字にしました）';
+  const PLANNED = '移行元の予定担当者：';
+  const ACTUAL = '移行元の実担当者：';
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+  async function asOps<T>(fn: () => Promise<T>): Promise<T> {
+    await owner.query('SET LOCAL ROLE app_ops');
+    try {
+      return await fn();
+    } finally {
+      await owner.query('RESET ROLE');
+    }
+  }
+
+  async function history(
+    f: Fixture,
+    projectId: string,
+    v: { field: string | null; oldValue: string | null; newValue: string | null },
+  ): Promise<number> {
+    const r = await owner.query<{ id: string }>(
+      `INSERT INTO change_histories (batch_id, entity_type, entity_id, project_id, operation, field_name, old_value, new_value, actor_id)
+       VALUES ($1, 'task', $2, $3, $4::history_op, $5, $6, $7, $8) RETURNING id`,
+      [
+        randomUUID(),
+        randomUUID(),
+        projectId,
+        v.field === null ? 'create' : 'update',
+        v.field,
+        v.oldValue,
+        v.newValue,
+        f.userId,
+      ],
+    );
+    return Number(r.rows[0]?.id);
+  }
+
+  async function task(f: Fixture, projectId: string, memo: string | null): Promise<string> {
+    const r = await owner.query<{ id: string }>(
+      `INSERT INTO tasks (project_id, name, status_id, sort_key, created_by, updated_by, memo)
+       VALUES ($1, 't', $2, 'a0', $3, $3, $4) RETURNING id`,
+      [projectId, f.statusId, f.userId, memo],
+    );
+    return r.rows[0]?.id as string;
+  }
+
+  async function anonymizedUser(): Promise<{ id: string; displayName: string }> {
+    const id = randomUUID();
+    const displayName = `匿名化済み-${id.slice(0, 4)}`;
+    await owner.query(
+      `INSERT INTO users (id, login_id, display_name, role, is_active, password_hash, anonymized_at)
+       VALUES ($1, $2, $3, 'member', false, '!anonymized', now())`,
+      [id, `an-${id.slice(0, 8)}`, displayName],
+    );
+    return { id, displayName };
+  }
+
+  describe('ops_redact_history_value', () => {
+    it('行の old_value・new_value（NULL でない側）を伏せ字にし、監査ログに元の値を残さない', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const secret = 'パスワードは Xy7-secret です';
+        const both = await history(f, p, {
+          field: 'memo',
+          oldValue: secret,
+          newValue: `${secret}!`,
+        });
+        const onlyNew = await history(f, p, { field: null, oldValue: null, newValue: secret });
+        const other = await history(f, p, {
+          field: 'memo',
+          oldValue: '関係ない',
+          newValue: '別の値',
+        });
+        await asOps(() =>
+          owner.query(`SELECT ops_redact_history_value($1, $2)`, [both, '利用者の依頼']),
+        );
+        await asOps(() =>
+          owner.query(`SELECT ops_redact_history_value($1, $2)`, [onlyNew, '依頼']),
+        );
+        const rows = await owner.query<{
+          id: string;
+          old_value: string | null;
+          new_value: string | null;
+        }>(`SELECT id, old_value, new_value FROM change_histories WHERE id = ANY($1::bigint[])`, [
+          [both, onlyNew, other],
+        ]);
+        const byId = new Map(rows.rows.map((r) => [Number(r.id), r]));
+        expect(byId.get(both)).toMatchObject({ old_value: REDACTED, new_value: REDACTED });
+        expect(byId.get(onlyNew)).toMatchObject({ old_value: null, new_value: REDACTED });
+        expect(byId.get(other)).toMatchObject({ old_value: '関係ない', new_value: '別の値' });
+        const audits = await owner.query<{ detail: Record<string, unknown> }>(
+          `SELECT detail FROM audit_logs
+           WHERE action = 'ops.redact_history' AND (detail->>'historyId')::bigint = ANY($1::bigint[])
+           ORDER BY id`,
+          [[both, onlyNew]],
+        );
+        expect(audits.rows).toHaveLength(2);
+        expect(audits.rows[0]?.detail).toMatchObject({
+          executedBy: 'app_owner',
+          reason: '利用者の依頼',
+          historyId: both,
+          fieldName: 'memo',
+        });
+        expect(JSON.stringify(audits.rows)).not.toContain('Xy7-secret');
+      });
+    });
+
+    it('理由なし・長すぎる理由は 22023、存在しない行 ID は P0002。理由 500 文字は通る（境界）', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const id = await history(f, p, { field: 'memo', oldValue: 'a', newValue: 'b' });
+        const call = (pid: number, reason: string | null) =>
+          asOps(() => failCode(owner, `SELECT ops_redact_history_value($1, $2)`, [pid, reason]));
+        expect(await call(id, '')).toBe('22023');
+        expect(await call(id, '   ')).toBe('22023');
+        expect(await call(id, null)).toBe('22023');
+        expect(await call(id, 'x'.repeat(501))).toBe('22023');
+        expect(await call(999_999_999, 'x')).toBe('P0002');
+        expect(await call(id, 'x'.repeat(500))).toBe('no-error');
+      });
+    });
+
+    it('実行できるのは app_ops だけ（app_user・app_bootstrap・app_purge・app_backup は 42501）', async () => {
+      const call = `SELECT ops_redact_history_value(1, 'x')`;
+      await inTx(owner, async () => {
+        for (const role of ['app_bootstrap', 'app_purge', 'app_backup']) {
+          await owner.query(`SET LOCAL ROLE ${role}`);
+          expect(await failCode(owner, call), role).toBe('42501');
+          await owner.query('RESET ROLE');
+        }
+      });
+      await inTx(app, async () => {
+        expect(await failCode(app, call)).toBe('42501');
+      });
+    });
+
+    it('app_ops に change_histories の更新の権限は与えていない（関数だけが更新できる）', async () => {
+      await inTx(owner, async () => {
+        await owner.query('SET LOCAL ROLE app_ops');
+        expect(await failCode(owner, `UPDATE change_histories SET old_value = 'x'`)).toBe('42501');
+        await owner.query('RESET ROLE');
+      });
+    });
+  });
+
+  describe('ops_replace_name_in_memos', () => {
+    const run = (p: unknown[]) =>
+      asOps(() =>
+        owner.query<{ n: number }>(`SELECT ops_replace_name_in_memos($1, $2, $3, $4) AS n`, p),
+      );
+
+    it('確認の実行（既定）は件数だけを返し、何も変えず、監査ログも書かない', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const u = await anonymizedUser();
+        const memo = `本文\n${PLANNED}山田 太郎`;
+        const t = await task(f, p, memo);
+        await history(f, p, { field: 'memo', oldValue: null, newValue: memo });
+        const before = await owner.query(
+          `SELECT count(*) AS n FROM audit_logs WHERE action = 'ops.replace_name'`,
+        );
+        const r = await asOps(() =>
+          owner.query<{ n: number }>(
+            `SELECT ops_replace_name_in_memos($1, ARRAY['山田 太郎'], '匿名化の後始末') AS n`,
+            [u.id],
+          ),
+        );
+        expect(r.rows[0]?.n).toBe(2); // タスク 1 行＋履歴 1 行
+        const same = await owner.query<{ memo: string; version: number }>(
+          `SELECT memo, version FROM tasks WHERE id = $1`,
+          [t],
+        );
+        expect(same.rows[0]).toMatchObject({ memo, version: 1 });
+        const after = await owner.query(
+          `SELECT count(*) AS n FROM audit_logs WHERE action = 'ops.replace_name'`,
+        );
+        expect(after.rows[0]).toEqual(before.rows[0]);
+      });
+    });
+
+    it('実行：接頭辞の行の名前だけを置き換える（ほかの行・本文の同じ名前は変えない）。全角半角の違う名前も一致。履歴の行は追加しない', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const u = await anonymizedUser();
+        const memo = `山田太郎さんに確認\n${PLANNED}山田太郎\n${ACTUAL}ﾔﾏﾀﾞ 太郎\n${ACTUAL}佐藤`;
+        const t = await task(f, p, memo);
+        const deleted = await task(f, p, `${PLANNED}山田太郎`);
+        await owner.query(`UPDATE tasks SET deleted_at = now(), deleted_by = $2 WHERE id = $1`, [
+          deleted,
+          f.userId,
+        ]);
+        const untouched = await task(f, p, '山田太郎だけの本文');
+        const h = await history(f, p, {
+          field: 'memo',
+          oldValue: `${PLANNED}山田太郎`,
+          newValue: memo,
+        });
+        const nameHist = await history(f, p, {
+          field: 'name',
+          oldValue: `${PLANNED}山田太郎`,
+          newValue: null,
+        });
+        const histBefore = await owner.query(`SELECT count(*) AS n FROM change_histories`);
+        const r = await run([u.id, ['山田太郎', 'ヤマダ 太郎'], '匿名化の後始末', false]);
+        expect(r.rows[0]?.n).toBe(3); // タスク 2（削除済みを含む）＋履歴 1
+        const row = await owner.query<{ memo: string; version: number }>(
+          `SELECT memo, version FROM tasks WHERE id = $1`,
+          [t],
+        );
+        expect(row.rows[0]?.memo).toBe(
+          `山田太郎さんに確認\n${PLANNED}${u.displayName}\n${ACTUAL}${u.displayName}\n${ACTUAL}佐藤`,
+        );
+        expect(row.rows[0]?.version).toBe(2);
+        const del = await owner.query<{ memo: string }>(`SELECT memo FROM tasks WHERE id = $1`, [
+          deleted,
+        ]);
+        expect(del.rows[0]?.memo).toBe(`${PLANNED}${u.displayName}`);
+        const un = await owner.query<{ memo: string; version: number }>(
+          `SELECT memo, version FROM tasks WHERE id = $1`,
+          [untouched],
+        );
+        expect(un.rows[0]).toMatchObject({ memo: '山田太郎だけの本文', version: 1 });
+        const hs = await owner.query<{ id: string; old_value: string; new_value: string }>(
+          `SELECT id, old_value, new_value FROM change_histories WHERE id = ANY($1::bigint[])`,
+          [[h, nameHist]],
+        );
+        const hById = new Map(hs.rows.map((x) => [Number(x.id), x]));
+        expect(hById.get(h)?.old_value).toBe(`${PLANNED}${u.displayName}`);
+        expect(hById.get(h)?.new_value).toContain(`${ACTUAL}${u.displayName}`);
+        // field_name が memo でない行は対象外
+        expect(hById.get(nameHist)?.old_value).toBe(`${PLANNED}山田太郎`);
+        const histAfter = await owner.query(`SELECT count(*) AS n FROM change_histories`);
+        expect(histAfter.rows[0]).toEqual(histBefore.rows[0]);
+        const audit = await owner.query<{ detail: Record<string, unknown> }>(
+          `SELECT detail FROM audit_logs WHERE action = 'ops.replace_name' AND target_id = $1`,
+          [u.id],
+        );
+        expect(audit.rows).toHaveLength(1);
+        expect(audit.rows[0]?.detail).toMatchObject({
+          executedBy: 'app_owner',
+          reason: '匿名化の後始末',
+          nameCount: 2,
+          taskRows: 2,
+          historyRows: 1,
+        });
+        expect(JSON.stringify(audit.rows)).not.toContain('山田');
+        expect(JSON.stringify(audit.rows)).not.toContain(u.displayName);
+        // 2 回目は変わる行がない
+        const again = await run([u.id, ['山田太郎'], '再実行', false]);
+        expect(again.rows[0]?.n).toBe(0);
+      });
+    });
+
+    it('変更番号が進む（画面の /sync に届く）', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const u = await anonymizedUser();
+        const t = await task(f, p, `${PLANNED}田中`);
+        const q = `SELECT change_no FROM tasks WHERE id = $1`;
+        const before = await owner.query<{ change_no: string }>(q, [t]);
+        await run([u.id, ['田中'], '後始末', false]);
+        const after = await owner.query<{ change_no: string }>(q, [t]);
+        expect(Number(after.rows[0]?.change_no)).toBeGreaterThan(Number(before.rows[0]?.change_no));
+      });
+    });
+
+    it('末尾が全角空白・タブ・CR（CRLF の改行）の行も一致して置き換わり、確認の実行の件数にも出る（0009。RV7-002）', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner);
+        const p = await f.project();
+        const u = await anonymizedUser();
+        const memo = `${PLANNED}山田太郎\u3000\r\n${ACTUAL}山田太郎\t\r\n${ACTUAL}\u3000山田太郎\r\n本文`;
+        const t = await task(f, p, memo);
+        const dry = await run([u.id, ['山田太郎', '山田太郎\u3000'], '確認', true]);
+        expect(dry.rows[0]?.n).toBe(1);
+        const done = await run([u.id, ['山田太郎'], '後始末', false]);
+        expect(done.rows[0]?.n).toBe(1);
+        const row = await owner.query<{ memo: string }>(`SELECT memo FROM tasks WHERE id = $1`, [
+          t,
+        ]);
+        // 置き換えた行は名前だけになる（行末の CR は、名前の側の空白として除かれる）。本文の行は変えない。
+        expect(row.rows[0]?.memo).toBe(
+          `${PLANNED}${u.displayName}\n${ACTUAL}${u.displayName}\n${ACTUAL}${u.displayName}\n本文`,
+        );
+      });
+    });
+
+    it('検査：理由・名前の数と長さ・NULL は 22023、存在しない利用者は P0002、匿名化前は 22023。境界は通る', async () => {
+      await inTx(owner, async () => {
+        const f = await fixture(owner); // f.userId は匿名化していない利用者
+        const u = await anonymizedUser();
+        const fail = (p: unknown[]) =>
+          asOps(() => failCode(owner, `SELECT ops_replace_name_in_memos($1, $2, $3, $4)`, p));
+        const names = (n: number) => Array.from({ length: n }, (_, i) => `n${i}`);
+        expect(await fail([u.id, ['a'], '', true])).toBe('22023');
+        expect(await fail([u.id, ['a'], 'x'.repeat(501), true])).toBe('22023');
+        expect(await fail([u.id, null, 'x', true])).toBe('22023');
+        expect(await fail([u.id, [], 'x', true])).toBe('22023');
+        expect(await fail([u.id, names(21), 'x', true])).toBe('22023');
+        expect(await fail([u.id, ['  '], 'x', true])).toBe('22023');
+        expect(await fail([u.id, ['x'.repeat(101)], 'x', true])).toBe('22023');
+        expect(await fail([u.id, ['a', null], 'x', true])).toBe('22023');
+        expect(await fail([randomUUID(), ['a'], 'x', true])).toBe('P0002');
+        expect(await fail([f.userId, ['a'], 'x', true])).toBe('22023'); // 匿名化前
+        expect(await fail([u.id, names(20), 'x'.repeat(500), true])).toBe('no-error');
+        expect(await fail([u.id, ['x'.repeat(100)], 'x', true])).toBe('no-error');
+      });
+    });
+
+    it('実行できるのは app_ops だけ（app_user・app_bootstrap は 42501）。補助関数は app_ops から直接呼べない', async () => {
+      const sql = `SELECT ops_replace_name_in_memos($1, ARRAY['a'], 'x', true)`;
+      await inTx(owner, async () => {
+        await owner.query('SET LOCAL ROLE app_bootstrap');
+        expect(await failCode(owner, sql, [randomUUID()])).toBe('42501');
+        await owner.query('RESET ROLE');
+        await owner.query('SET LOCAL ROLE app_ops');
+        expect(await failCode(owner, `SELECT ops_replace_origin_names('x', ARRAY['a'], 'b')`)).toBe(
+          '42501',
+        );
+        await owner.query('RESET ROLE');
+      });
+      await inTx(app, async () => {
+        expect(await failCode(app, sql, [randomUUID()])).toBe('42501');
+      });
     });
   });
 });
@@ -1092,11 +1472,11 @@ describe('レビュー指摘への対応（RV0-002・006・014、SEC-039・043�
       await owner.query(`SET LOCAL ROLE app_bootstrap`);
       const call = 'SELECT ops_create_first_admin($1, $2, $3, $4)';
       expect(await failCode(owner, call, ['boot-n1', '匿名化済み-0001', hash, code])).toBe('P0001');
-      expect(await failCode(owner, call, ['boot-n2', '　 　', hash, code])).toBe('P0001');
+      expect(await failCode(owner, call, ['boot-n2', '\u3000 \u3000', hash, code])).toBe('P0001');
       expect(await failCode(owner, call, ['boot-n3', 'あ'.repeat(51), hash, code])).toBe('P0001');
       const ok = await owner.query<{ id: string }>(`${call} AS id`, [
         'boot-n4',
-        '　管理者 ',
+        '\u3000管理者 ',
         hash,
         code,
       ]);

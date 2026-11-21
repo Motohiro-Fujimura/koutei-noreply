@@ -5,7 +5,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { INITIAL_CATEGORIES, INITIAL_STATUSES, WRITE_LOCK_KEY } from '@app/shared';
+import {
+  INITIAL_CATEGORIES,
+  INITIAL_STATUSES,
+  ORIGIN_ASSIGNEE_MEMO_PREFIX,
+  WRITE_LOCK_KEY,
+} from '@app/shared';
 
 const prismaDir = resolve(import.meta.dirname, '../../prisma');
 const schema = readFileSync(resolve(prismaDir, 'schema.prisma'), 'utf8');
@@ -86,7 +91,7 @@ describe('Prisma スキーマ', () => {
 });
 
 describe('マイグレーション（DES-048）', () => {
-  it('0001〜0007 が設計の順序・名前で並んでいる', () => {
+  it('0001〜0009 が設計の順序・名前で並んでいる', () => {
     expect(migrationNames).toEqual([
       '0001_tables',
       '0002_constraints',
@@ -95,6 +100,8 @@ describe('マイグレーション（DES-048）', () => {
       '0005_seed',
       '0006_ops_reset_mfa',
       '0007_tasks_seq',
+      '0008_ops_redact_replace',
+      '0009_ops_enroll_scheme_trim',
     ]);
   });
 
@@ -231,6 +238,55 @@ describe('マイグレーション（DES-048）', () => {
     expect(s).toContain("'ops.reset_mfa'");
     expect(s).toContain("'security.admin_event'");
     expect(s).not.toMatch(/'reason',s*p_enroll_code_hash/);
+  });
+
+  it('0008：ops_redact_history_value・ops_replace_name_in_memos は SECURITY DEFINER・search_path 固定・app_ops だけに EXECUTE。元の値を監査ログに入れない', () => {
+    const s = sql('0008_ops_redact_replace');
+    for (const fn of ['ops_redact_history_value', 'ops_replace_name_in_memos']) {
+      const start = s.indexOf(`CREATE FUNCTION ${fn}`);
+      expect(start, fn).toBeGreaterThan(-1);
+      const decl = s.slice(start, s.indexOf('AS $$', start));
+      expect(decl, fn).toContain('SECURITY DEFINER');
+      expect(decl, fn).toContain('SET search_path = pg_catalog, pg_temp');
+    }
+    expect(s).toContain(
+      'GRANT EXECUTE ON FUNCTION ops_redact_history_value(bigint, text) TO app_ops',
+    );
+    expect(s).toContain(
+      'GRANT EXECUTE ON FUNCTION ops_replace_name_in_memos(uuid, text[], text, boolean) TO app_ops',
+    );
+    expect(s).not.toMatch(/TO app_(user|bootstrap|purge|backup)/);
+    expect(s).toContain(
+      'REVOKE ALL ON FUNCTION ops_replace_origin_names(text, text[], text) FROM PUBLIC',
+    );
+    expect(s).toContain(`pg_advisory_xact_lock(${WRITE_LOCK_KEY})`);
+    // 接頭辞は共有パッケージの定数と同じ文字列
+    expect(s).toContain(ORIGIN_ASSIGNEE_MEMO_PREFIX.planned);
+    expect(s).toContain(ORIGIN_ASSIGNEE_MEMO_PREFIX.actual);
+    // 元の値・元の名前は監査ログに入れない
+    expect(s).not.toMatch(/'(oldValue|newValue|oldNames|replacement)'/);
+  });
+
+  it('0009：登録コードの保存値の方式（32 バイト HMAC・印つき 33 バイト SHA-256）と空白の順序。権限を保つ', () => {
+    const s = sql('0009_ops_enroll_scheme_trim');
+    expect(s).toContain('get_byte(p_enroll_code_hash, 0) = 1');
+    // 0008 の関数は CREATE OR REPLACE で直す（0008 は書き換えない）。順序は btrim(normalize(x, NFKC), …)
+    expect(s).toContain('CREATE OR REPLACE FUNCTION ops_replace_origin_names(');
+    expect(s).toContain('CREATE OR REPLACE FUNCTION ops_replace_name_in_memos(');
+    expect(s).not.toMatch(/normalize\(btrim\(/);
+    expect(s).toContain("btrim(normalize(x, NFKC), E' \\t\\r')");
+    for (const fn of ['ops_reset_mfa', 'ops_create_first_admin', 'ops_replace_name_in_memos']) {
+      const start = s.indexOf(`CREATE OR REPLACE FUNCTION ${fn}`);
+      expect(start, fn).toBeGreaterThan(-1);
+      const decl = s.slice(start, s.indexOf('AS $$', start));
+      expect(decl, fn).toContain('SECURITY DEFINER');
+      expect(decl, fn).toContain('SET search_path = pg_catalog, pg_temp');
+    }
+    expect(s).toContain('GRANT EXECUTE ON FUNCTION ops_reset_mfa(uuid, text, bytea) TO app_ops');
+    expect(s).toContain(
+      'GRANT EXECUTE ON FUNCTION ops_create_first_admin(text, text, text, bytea) TO app_bootstrap',
+    );
+    expect(s).not.toMatch(/TO app_(user|purge|backup)/);
   });
 
   it('秘密情報（パスワード・鍵）をマイグレーションに書いていない', () => {

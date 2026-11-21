@@ -43,7 +43,7 @@ kubeconfig
 backup/
 
 # Prisma Client の生成物（pnpm prisma generate で作る）
-**/src/generated/
+apps/api/src/generated/
 
 # 計測用のビルドの出力（apps/web の pnpm perf:gantt）
 .perf-dist/

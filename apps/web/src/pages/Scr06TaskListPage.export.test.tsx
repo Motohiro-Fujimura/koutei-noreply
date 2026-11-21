@@ -168,6 +168,20 @@ describe('SCR-06 CSV 出力（DES-017）', () => {
     expect(screen.queryByText(m.failed)).not.toBeInTheDocument();
   });
 
+  it('回数制限（429。同時の出力・1分あたりの回数）：待ってから押し直す案内を出し、保存は始めない。待てば出せる', async () => {
+    let n = 0;
+    const { user: u } = setup('member', {
+      'GET /tasks/export': () =>
+        n++ === 0 ? problemResponse(429, 'RATE_LIMITED', {}, { 'Retry-After': '30' }) : csv(),
+    });
+    await u.click(await exportButton(2));
+    expect(await screen.findByRole('alert')).toHaveTextContent(m.rateLimited);
+    expect(saved).toHaveLength(0);
+    await u.click(screen.getByRole('button', { name: new RegExp(`^${m.button(2)}`) }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(screen.queryByText(m.rateLimited)).not.toBeInTheDocument();
+  });
+
   it('応答が CSV でない（中継装置の HTML など）ときは保存せず失敗にする', async () => {
     const { user: u } = setup('member', {
       'GET /tasks/export': () =>

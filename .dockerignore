@@ -1,0 +1,27 @@
+# イメージのビルドに送らないもの（秘密・巨大なものを含めない）
+.git
+.github
+.claude
+# 環境変数のファイルは、どの階層のものもビルドの文脈に入れない（apps/api/.env など。SEC-127 ③）
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets
+**/*.pem
+**/*.key
+**/node_modules
+**/dist
+**/coverage
+**/.perf-dist
+**/undefined
+backup
+docs
+spikes
+src
+tests
+scripts
+infra/cdk/cdk.out
+Dockerfile
+.dockerignore
+*.md
+*.log

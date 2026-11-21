@@ -11,6 +11,15 @@
  *    メモリは、2,000 件ごとに Buffer にして持ち、最後に 1 回だけ連結する（文字列の `join` と `Buffer.from` で
  *    二重に持たない。SEC-098 ④）。
  *  - 同じ利用者の出力は同時に 1 本（2 本目は 429 RATE_LIMITED。メモリと DB の接続を使い切られないため。SEC-098 ①・RV5-011）。
+ *  - タスク全体でも同時 EXPORT_LIMITS.maxConcurrent 本まで（超えたら 429。1本のメモリが大きいため。SEC-098 ②）。
+ *    枠は本文の作成の完了ではなく、送信の完了・接続の切断で空ける。送信が EXPORT_SEND_TIMEOUT_MS を超えたら接続を切る
+ *    （受信を遅くして枠とメモリを占められないように。SEC-114。export-slots.ts）。
+ *  - 利用者ごとに 1 分あたり EXPORT_LIMITS.perMinute 回まで（超えたら 429。SEC-098 ③・SEC-003）。
+ *    数えるのは出力専用の limiter（ほかの回数制限と窓の Map を共有しない。メモリの上限による一括の破棄で、
+ *    出力の回数が巻き込まれて消えないように。RV7-011 (a)）。固定窓なので、窓の境目をまたぐと最大で perMinute の約 2 倍が通る
+ *    （RV7-011 (b)。暫定値の効き方の説明。値は stg で見直す）。
+ *  - 直近 24 時間の回数・合計行数がしきい値以上なら、警報用のログ（csv_export_threshold）を出す。止めはしない
+ *    （正当な大量出力を止めないため。通知は CloudWatch のメトリクスフィルター。SEC-006）。
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -25,9 +34,10 @@ import {
   toJstIso,
   todayInJst,
 } from '@app/shared';
-import { AppError } from '../http/app-error.js';
 import { parseInput } from '../http/parse-input.js';
 import type { Prisma } from '../db/client.js';
+import { logSecurityEvent } from '../auth/security-log.js';
+import { createExportSlots } from './export-slots.js';
 import { auditContextOf, writeAudit, type AuditContext } from '../auth/audit.js';
 import { policyFor } from '../auth/permission-policy.js';
 import type { AuthServices } from '../auth/services.js';
@@ -105,22 +115,55 @@ export function exportLine(row: ExportRow, no: number): string {
 export function registerCsvExportRoutes(app: FastifyInstance, s: AuthServices): void {
   const { config, prisma } = s;
   const auditCtx = (req: FastifyRequest): AuditContext => auditContextOf(req, config.auditLogIp);
-  /** 出力の最中の利用者（同じ利用者の出力を同時に 1 本に絞る）。 */
-  const exporting = new Set<string>();
+  /** 同時本数の枠（同じ利用者は 1 本、全体で maxConcurrent 本。送信の完了・切断・時間切れで空ける）。 */
+  const slots = createExportSlots({ maxConcurrent: () => s.exportLimits.maxConcurrent });
 
   // ---------- #58 GET /tasks/export ----------
   app.get('/tasks/export', { config: { policy: policyFor(58) } }, async (req, reply) => {
     const auth = authOf(req);
     const { sort, ...filter } = parseInput(exportTasksQuerySchema, req.query ?? {});
     await assertProjectsAccessible(prisma, auth, filter.projectId);
-    if (exporting.has(auth.user.id)) throw new AppError('RATE_LIMITED', { retryAfterSeconds: 1 });
-    exporting.add(auth.user.id);
+    // 利用者ごとの1分あたりの回数（SEC-098 ③）。超えたら 429。同時1本の判定より先に数える。
+    s.exportRateLimiter.hit(`export:${auth.user.id}`, s.exportLimits.perMinute);
+    // 同じ利用者は同時1本。全体でも同時 maxConcurrent 本まで（メモリの使い切りを防ぐ。SEC-098 ②）。
+    const slot = slots.acquire(auth.user.id);
+    let handedOver = false;
     try {
-      return await exportCsv(req, reply, auth, filter, sort);
+      const sent = await exportCsv(req, reply, auth, filter, sort);
+      // 本文を送り始めた。枠は送信の完了・切断・時間切れまで持つ（SEC-114）。
+      slot.holdUntilSent(reply.raw);
+      handedOver = true;
+      return sent;
     } finally {
-      exporting.delete(auth.user.id);
+      if (!handedOver) slot.release();
     }
   });
+
+  /**
+   * 直近 24 時間の自分の出力（監査ログ csv.export）の回数と行数がしきい値以上なら、警報の元のログを出す（SEC-006）。
+   * 監査ログから数えるので、ECS のタスクが複数でも合計になる。失敗しても出力は止めない（警告だけ）。
+   */
+  async function warnIfOverDailyThreshold(req: FastifyRequest, userId: string): Promise<void> {
+    try {
+      const rows = await prisma.$queryRaw<{ n: number; total_rows: bigint }[]>`
+        SELECT count(*)::int AS n,
+               COALESCE(sum((detail->>'rowCount')::bigint), 0)::bigint AS total_rows
+        FROM audit_logs
+        WHERE action = 'csv.export' AND result = 'success' AND actor_user_id = ${userId}::uuid
+          AND occurred_at > now() - interval '24 hours'`;
+      const n = Number(rows[0]?.n ?? 0);
+      const totalRows = Number(rows[0]?.total_rows ?? 0);
+      if (n >= s.exportLimits.dailyCountAlarm || totalRows >= s.exportLimits.dailyRowsAlarm) {
+        logSecurityEvent(req.log, 'csv_export_threshold', {
+          userId,
+          exportsLast24h: n,
+          rowsLast24h: totalRows,
+        });
+      }
+    } catch (err) {
+      req.log.warn({ err }, 'csv export threshold check failed');
+    }
+  }
 
   async function exportCsv(
     req: FastifyRequest,
@@ -169,6 +212,7 @@ export function registerCsvExportRoutes(app: FastifyInstance, s: AuthServices): 
       actorUserId: auth.user.id,
       detail: { rowCount: count, filter: { ...filter, sort: sort ?? null } },
     });
+    await warnIfOverDailyThreshold(req, auth.user.id);
 
     return reply
       .header('content-type', 'text/csv; charset=utf-8')

@@ -1,4 +1,5 @@
 /** 確認コード・登録コードの入力の正規化（設計 7.2・7.3）。 */
+import { ENROLL_CODE_LENGTH, STRONG_ENROLL_CODE_LENGTH } from '../shared';
 
 /** 全角数字を半角に直し、空白・ハイフンを除く */
 export function normalizeTotpCode(value: string): string {
@@ -19,7 +20,11 @@ export function normalizeEnrollmentCode(value: string): string {
 }
 
 export function isEnrollmentCode(value: string): boolean {
-  return /^[A-Z0-9]{16}$/.test(value);
+  // 16文字（画面発行）または26文字（運用 CLI 発行）。ハイフン・空白は正規化で除いてある（RV7-014）
+  return (
+    /^[A-Z0-9]+$/.test(value) &&
+    (value.length === ENROLL_CODE_LENGTH || value.length === STRONG_ENROLL_CODE_LENGTH)
+  );
 }
 
 /** 4文字ずつ区切る（表示用） */

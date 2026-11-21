@@ -7,6 +7,7 @@
  * 安全のため、データベース名に "test" を含まない場合は実行しない。
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { DestinationStream } from 'pino';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import type { UserRole } from '@app/shared';
@@ -19,7 +20,7 @@ import { createPasswordHasher, type PasswordHasher } from '../auth/password-hash
 import { createPasswordPolicy } from '../auth/password-policy.js';
 import type { PwnedChecker } from '../auth/pwned.js';
 import type { RateLimiter, SensitiveGate } from '../auth/rate-limit.js';
-import { createAuthServices } from '../auth/services.js';
+import { createAuthServices, type ExportLimits } from '../auth/services.js';
 import { generateTotpSecret, totpCodeForStep, stepAt } from '../auth/totp.js';
 import { loginKeyOf } from '../auth/throttle.js';
 import type { Config } from '../config.js';
@@ -65,9 +66,15 @@ export interface TestApp {
 export interface TestAppOptions {
   pwned?: PwnedChecker;
   rateLimiter?: RateLimiter;
+  /** CSV 出力の回数の制限（既定は数えない）。 */
+  exportRateLimiter?: RateLimiter;
   /** 第二要素・再認証の利用者ごとの制限。既定は制限なし（並行の試験で DB 側の防御を確かめるため）。 */
   sensitiveGate?: SensitiveGate;
   configOverrides?: Record<string, string>;
+  /** CSV 出力の回数の制限・しきい値（既定は設計の暫定値）。 */
+  exportLimits?: ExportLimits;
+  /** ログの出力先（指定すると LOG_LEVEL=info で出す。セキュリティ事象のログの確認用）。 */
+  logSink?: DestinationStream;
   /** #8 の結果のメモリ保持（ミリ秒）。既定は 0（無効。試験は DB への直接の書き込みをすぐ読むため）。 */
   activeNoticeCacheMs?: number;
 }
@@ -86,7 +93,9 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
   assertTestDatabase(ownerUrl);
 
   const config = testConfig({ DATABASE_URL: appUrl, DB_POOL_MAX: '5', ...options.configOverrides });
-  const logger = createLogger(config);
+  const logger = options.logSink
+    ? createLogger({ logLevel: 'info' }, options.logSink)
+    : createLogger(config);
   const prisma = createPrismaClient({ databaseUrl: appUrl, poolMax: 5 });
   const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: ownerUrl }) });
   const clock = new TestClock();
@@ -108,7 +117,9 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
     hasher,
     now: clock.now,
     activeNoticeCacheMs: options.activeNoticeCacheMs ?? 0,
+    ...(options.exportLimits === undefined ? {} : { exportLimits: options.exportLimits }),
     rateLimiter: options.rateLimiter ?? NO_RATE_LIMIT,
+    exportRateLimiter: options.exportRateLimiter ?? NO_RATE_LIMIT,
     sensitiveGate: options.sensitiveGate ?? NO_SENSITIVE_GATE,
     ...(options.pwned === undefined
       ? {}

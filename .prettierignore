@@ -13,3 +13,6 @@ spikes
 
 # 計測用のビルドの出力（apps/web の pnpm perf:gantt。製品の配信物ではない）
 .perf-dist
+
+# CDK の合成の出力（infra/cdk の pnpm infra:synth。git 管理外）
+cdk.out

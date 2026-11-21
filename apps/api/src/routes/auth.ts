@@ -31,10 +31,9 @@ import {
   decryptTotpSecret,
   encryptTotpSecret,
   needsReencrypt,
-  safeEqual,
   sha256,
 } from '../auth/crypto.js';
-import { hashEnrollmentCode } from '../auth/enroll-code.js';
+import { enrollmentCodeMatches } from '../auth/enroll-code.js';
 import { RATE_LIMITS } from '../auth/rate-limit.js';
 import { runAfterResponse, type AuthServices } from '../auth/services.js';
 import {
@@ -184,6 +183,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
       targetType: 'user',
       targetId: auth.user.id,
       reasonCode: 'locked',
+      targetRole: auth.user.role,
     });
     throw lockedError(req, status);
   }
@@ -210,6 +210,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
         targetId: auth.user.id,
         reasonCode: p.reason,
         detail: status.locked ? { lockedNow: true } : null,
+        targetRole: auth.user.role,
       });
       if (status.locked) await deleteSession(tx, auth.session.idHash);
       return status;
@@ -287,7 +288,9 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
       await writeAudit(prisma, auditCtx(req), {
         action: 'auth.login',
         result: 'failure',
-        ...(user ? { targetType: 'user', targetId: user.id } : { attemptedLoginKey: key }),
+        ...(user
+          ? { targetType: 'user', targetId: user.id, targetRole: user.role }
+          : { attemptedLoginKey: key }),
         reasonCode: 'locked',
       });
       throw new AppError('ACCOUNT_LOCKED', { retryAfterSeconds: reservation.retryAfterSeconds });
@@ -310,7 +313,9 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
             action: 'auth.login',
             result: 'failure',
             // 存在する ID は利用者 ID だけ、存在しない ID は HMAC だけを残す（SEC-013）。
-            ...(user ? { targetType: 'user', targetId: user.id } : { attemptedLoginKey: key }),
+            ...(user
+              ? { targetType: 'user', targetId: user.id, targetRole: user.role }
+              : { attemptedLoginKey: key }),
             reasonCode: user !== null && !usable ? 'inactive' : 'bad_credentials',
             detail: st.locked ? { lockedNow: true } : null,
           });
@@ -383,6 +388,7 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
           targetType: 'user',
           targetId: user.id,
           reasonCode: 'locked',
+          targetRole: user.role,
         });
         throw lockedError(req, outcome.locked);
       }
@@ -622,9 +628,13 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
             });
             throw new AppError('MFA_ENROLLMENT_CODE_EXPIRED');
           }
-          // 登録コードの HMAC を定数時間で比べる（SEC-001）。誤りはログインの失敗回数に数える。
-          const submitted = hashEnrollmentCode(config.auth.enrollCodeHmacKey, body.enrollmentCode);
-          const codeMatches = safeEqual(submitted, Buffer.from(row.mfaEnrollCodeHash));
+          // 登録コードを定数時間で比べる（SEC-001）。保存の方式（HMAC・運用 CLI の SHA-256）は値の形で見分ける。
+          // 誤りはログインの失敗回数に数える。
+          const codeMatches = enrollmentCodeMatches(
+            config.auth.enrollCodeHmacKey,
+            body.enrollmentCode,
+            row.mfaEnrollCodeHash,
+          );
           if (!codeMatches) {
             return failCredential(req, reply, auth, attempt, {
               action: 'auth.mfa.enroll',

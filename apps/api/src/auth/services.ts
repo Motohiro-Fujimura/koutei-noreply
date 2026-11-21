@@ -4,6 +4,7 @@
  */
 import type { FastifyRequest } from 'fastify';
 import type { Logger } from 'pino';
+import { EXPORT_LIMITS } from '@app/shared';
 import type { Config } from '../config.js';
 import type { PrismaClient } from '../db/client.js';
 import { createWriteTransaction, type WriteTransaction } from '../db/write-transaction.js';
@@ -21,6 +22,14 @@ import {
 /** 本番で、この件数未満の一覧（＝組み込みのものだけ）なら警告する（SEC-054②。設計は上位10万件程度）。 */
 export const COMMON_PASSWORDS_PRODUCTION_MIN = 10_000;
 
+export interface ExportLimits {
+  perMinute: number;
+  /** タスクごとの全利用者の同時の出力数。 */
+  maxConcurrent: number;
+  dailyCountAlarm: number;
+  dailyRowsAlarm: number;
+}
+
 export interface AuthServices {
   config: Config;
   logger: Logger;
@@ -29,8 +38,12 @@ export interface AuthServices {
   hasher: PasswordHasher;
   passwordPolicy: PasswordPolicy;
   rateLimiter: RateLimiter;
+  /** CSV 出力（#58）の1分あたりの回数。ほかの回数制限と別の窓（RV7-011）。試験で差し替える。 */
+  exportRateLimiter: RateLimiter;
   /** /auth/mfa/*・/auth/reauth の利用者ごとの制限（同時1件・1分5件。SEC-053④）。 */
   sensitiveGate: SensitiveGate;
+  /** CSV 出力（#58）の回数の制限としきい値（SEC-098 ③）。試験で差し替える。 */
+  exportLimits: ExportLimits;
   /** 現在時刻。試験で差し替える。 */
   now: () => Date;
   /** #8 GET /notices/active の結果をタスクのメモリに持つ時間（ミリ秒。0 で無効。SEC-070）。 */
@@ -73,7 +86,9 @@ export function createAuthServices(
         }),
       }),
     rateLimiter: deps.rateLimiter ?? createRateLimiter(),
+    exportRateLimiter: deps.exportRateLimiter ?? createRateLimiter(),
     sensitiveGate: deps.sensitiveGate ?? createSensitiveGate(),
+    exportLimits: deps.exportLimits ?? EXPORT_LIMITS,
     now: deps.now ?? (() => new Date()),
     activeNoticeCacheMs: deps.activeNoticeCacheMs ?? ACTIVE_NOTICE_CACHE_MS,
   };

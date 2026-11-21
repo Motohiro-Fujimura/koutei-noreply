@@ -44,11 +44,14 @@ export function CsvExport({
       setSaved(await downloadTasksCsv(filters, ctl.signal));
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
-      // 通信の失敗・5xx・400 など、どれも設計の文言に統一する。混雑・保守中は共通の文言のほうが案内になる
+      // 通信の失敗・5xx・400 など、どれも設計の文言に統一する。保守中は共通の文言のほうが案内になる。
+      // 回数制限（429）は、同時の出力・1分あたりの回数のどちらも、待ってから押し直す案内（SEC-098）
       setFailed(
-        isApiError(e) && (e.status === 503 || e.code === 'RATE_LIMITED')
-          ? describeApiError(e).message
-          : m.failed,
+        isApiError(e) && e.status === 429
+          ? m.rateLimited
+          : isApiError(e) && e.status === 503
+            ? describeApiError(e).message
+            : m.failed,
       );
     } finally {
       setMaking(false);

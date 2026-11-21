@@ -1,5 +1,6 @@
 import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
+import './generated/mantine-theme.css';
 import './styles.css';
 
 import { StrictMode } from 'react';

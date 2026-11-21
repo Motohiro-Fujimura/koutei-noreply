@@ -3,6 +3,7 @@ import { ConfigError, loadConfig } from './config.js';
 import { checkDatabase, createPrismaClient } from './db/client.js';
 import { createAuthServices } from './auth/services.js';
 import { createLogger } from './logger.js';
+import { warnIfCspReportOnlyInProduction } from './http/security-headers.js';
 
 async function main(): Promise<void> {
   let config;
@@ -16,6 +17,8 @@ async function main(): Promise<void> {
   }
 
   const logger = createLogger(config);
+  // 本番で CSP が報告だけのままなら、戻し忘れに気づけるよう警告と警報の元を出す（RV7-012）。
+  warnIfCspReportOnlyInProduction(config, logger);
   const prisma = createPrismaClient({ databaseUrl: config.databaseUrl, poolMax: config.dbPoolMax });
   const services = createAuthServices({ config, logger, prisma });
   // ダミーのハッシュは起動時に作る（存在しない ID のログインでも同じ計算量にするため。SEC-015）。

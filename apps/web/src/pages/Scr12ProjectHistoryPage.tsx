@@ -323,6 +323,14 @@ function ProjectHistory({ project }: { project: Project }) {
   );
 
   const entries = (query.data?.pages ?? []).flatMap((p) => p.items);
+  // 大きな取り込みの直後（読み込んだ最後のページが取り込みの行だけで、まだ続きがある）：
+  // 取り込み以外の操作で絞ると、それより前の履歴に届くことを案内する（RV5-002 の残り。設計 19.4 の 4）
+  const lastPageItems = query.data?.pages.at(-1)?.items ?? [];
+  const importRunsOn =
+    query.hasNextPage &&
+    applied.operation !== 'import' &&
+    lastPageItems.length > 0 &&
+    lastPageItems.every((e) => e.operation === 'import');
   const total = query.data?.pages[0]?.total ?? 0;
   const rows = groupRows(entries);
   const filtered =
@@ -441,6 +449,7 @@ function ProjectHistory({ project }: { project: Project }) {
         <Group mt="sm" gap="sm" align="center">
           <Text size="sm">{h.count(entries.length, total)}</Text>
           {query.isFetchingNextPage ? <Text size="sm">{h.loadingMore}</Text> : null}
+          {importRunsOn ? <Text size="sm">{m.importRunsOn}</Text> : null}
           {query.isFetchNextPageError ? (
             <>
               <Text size="sm" role="alert">

@@ -1,12 +1,17 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { buildIdMetaPlugin, resolveBuildId } from './build-id.js';
 
 // API の開発用ポートは設計に明記がないため 3000 とする（実装メモ 5章に記録）。
 const apiTarget = process.env['API_PROXY_TARGET'] ?? 'http://127.0.0.1:3000';
 
+// 画面のビルド ID（RV7-010）。CI が環境変数 VITE_BUILD_ID（API の BUILD_ID と同じ値）で渡す。未設定は 'dev'。
+const buildId = resolveBuildId(process.env['VITE_BUILD_ID']);
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), buildIdMetaPlugin(buildId)],
+  define: { __BUILD_ID__: JSON.stringify(buildId) },
   server: {
     port: 5173,
     proxy: {

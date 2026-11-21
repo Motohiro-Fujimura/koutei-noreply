@@ -96,3 +96,53 @@ jobs:
       - name: 手書き部分（部分一意索引・CHECK・トリガー・権限）の存在確認と権限の試験
         run: pnpm test:db
         working-directory: apps/api
+
+  csp:
+    name: 画面の CSP 確認（実ブラウザ。RV7-005 (d)）
+    # 画面をビルドし、本番と同じ CSP（@app/shared の CONTENT_SECURITY_POLICY）つきで配り、主な画面を Chrome で開いて
+    # CSP の違反・外部への通信がないことを確かめる。Chrome は GitHub のホストランナー（ubuntu-latest）に入っている
+    # （/usr/bin/google-chrome）。入っていないイメージに変わったら、セットアップの Action（コミット SHA で固定）を足す。
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 画面のビルド ID（API の BUILD_ID と同じ値を渡す形の確認。値は英数字・._- の64文字まで）
+      VITE_BUILD_ID: ci-${{ github.sha }}
+      EXPECT_BUILD_ID: ci-${{ github.sha }}
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Chrome があること
+        run: $CHROME_PATH --version
+      - run: pnpm --filter @app/web build
+      # 終了コード：0 合格・1 違反あり・2 実行できない（Chrome・dist・定数のどれかが無い）
+      - run: pnpm --filter @app/web check:csp
+
+  image:
+    name: コンテナイメージのビルドと検査（push はしない。SEC-115）
+    # リポジトリ直下の Dockerfile（多段ビルド・非 root・読み取り専用のルート・画面を同梱）をビルドし、
+    # 構成と entrypoint の引数の拒否を確かめる。レジストリへの push・資格情報は使わない。
+    # 本番用のビルド（ARM64・基底イメージのダイジェスト固定・ECR への push）はリリースのワークフロー（別）で行う。
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUILD_ID: ci-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: ビルド（x86_64。Dockerfile の手順の確認）
+        run: docker build --build-arg "BUILD_ID=${BUILD_ID}" --tag koutei-ci:test .
+      # 構成・読み取り専用のルート・entrypoint の拒否・許可した環境変数だけでの起動・--network none での prisma・ビルド ID の不一致を、
+      # 1つのスクリプトで確かめる。**同じスクリプトを手元の Docker（Git Bash）でも流せる**（docker/verify-image.sh）。
+      # 起動の確認は docker run -d ＋ docker inspect ＋ docker rm -f（待ち続けるタスクで止まらない。RV6-024）。
+      # Alpine（busybox ash）での確認になる（RV6-016）
+      - name: イメージの検査（docker/verify-image.sh）
+        run: sh docker/verify-image.sh koutei-ci:test "${BUILD_ID}"

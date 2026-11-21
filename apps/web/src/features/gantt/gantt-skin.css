@@ -98,11 +98,55 @@
   color: var(--c-ink);
 }
 
+/*
+ * 棒が短いとき（幅 52px 以下）は、進捗率を棒の中ではなく棒の右に出す（設計 7.8.3）。
+ * 棒の幅を container query で見る。棒の外へ出すので、棒の overflow は見せる。
+ */
+.wx-bar:not(.wx-summary) {
+  container-type: inline-size;
+  overflow: visible !important;
+}
+.bar-pct-out {
+  display: none;
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 4px;
+  font-size: var(--fs-xs);
+  color: var(--c-ink);
+  white-space: nowrap;
+}
+@container (max-width: 52px) {
+  .bar-pct-in {
+    display: none;
+  }
+  .bar-pct-out {
+    display: inline;
+  }
+}
+
 .bar-inner {
   font-size: var(--fs-xs);
   color: var(--c-ink);
+  /* 進捗の濃い色の上でも読めるよう、淡い縁を付ける（完了・期限切れは下で白文字に上書き） */
+  text-shadow:
+    0 0 3px #fff,
+    0 0 3px #fff;
   padding: 0 4px;
   white-space: nowrap;
+  /* 長い名前は棒の中で省略する。棒の外へ出すのは .bar-pct-out だけ（RV7-008）。.bar-inner は位置を持たせないので、
+     棒を基準に置く .bar-pct-out と .su-label は、この overflow で切られない */
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+/* 進捗の塗り（部品の position: absolute）の下に隠れないよう、文字を前に出す。
+   .bar-pct-out は棒を基準に置くので、.bar-inner 自体は位置を持たせない */
+.bar-inner > :not(.bar-pct-out):not(.su-label) {
+  position: relative;
+  z-index: 1;
 }
 .wx-bar.overdue .bar-inner {
   color: #fff;

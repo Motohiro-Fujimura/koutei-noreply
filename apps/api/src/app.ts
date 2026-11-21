@@ -12,6 +12,9 @@ import { AppError } from './http/app-error.js';
 import { pathOnly } from './logger.js';
 import { routePathOf } from './http/route-path.js';
 import { toProblem } from './http/problem.js';
+import { securityHeaders } from './http/security-headers.js';
+import { registerWebStatic } from './http/web-static.js';
+import { logSecurityEvent } from './auth/security-log.js';
 import type { AuthServices } from './auth/services.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerV1Routes } from './routes/v1.js';
@@ -31,7 +34,12 @@ const MAINTENANCE_EXEMPT = new Set(['/api/v1/notices/active']);
 
 const JSON_BODY_LIMIT_BYTES = 1024 * 1024;
 
-function sendProblem(req: FastifyRequest, reply: FastifyReply, err: unknown): FastifyReply {
+function sendProblem(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  err: unknown,
+  auditLogIp: boolean,
+): FastifyReply {
   const instance = pathOnly(req.url);
   const problem = toProblem(err, { requestId: req.id, instance });
   if (problem.unexpected) {
@@ -39,6 +47,14 @@ function sendProblem(req: FastifyRequest, reply: FastifyReply, err: unknown): Fa
     req.log.error({ err }, 'unexpected error');
   } else {
     req.log.info({ errorCode: problem.body.code, status: problem.status }, 'request rejected');
+  }
+  // 回数制限・混雑は警報の元にする（SEC-006・SEC-062。ログ → メトリクスフィルター → アラーム）。接続元は AUDIT_LOG_IP が on のときだけ。
+  if (problem.body.code === 'RATE_LIMITED' || problem.body.code === 'SERVICE_BUSY') {
+    logSecurityEvent(
+      req.log,
+      problem.body.code === 'RATE_LIMITED' ? 'rate_limited' : 'service_busy',
+      { path: routePathOf(req), ...(auditLogIp ? { ip: req.ip } : {}) },
+    );
   }
   if (problem.retryAfterSeconds !== undefined) {
     void reply.header('retry-after', String(problem.retryAfterSeconds));
@@ -64,9 +80,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // 未知のパスにも同じ形のエラーを返すため、自前の 404 を使う。
   });
 
+  // 応答の共通のヘッダー（CSP など。SEC-092 ②）。エラー応答（404・429・503）にも付くよう、onRequest で先に付ける。
+  const commonHeaders = securityHeaders({
+    production: config.nodeEnv === 'production',
+    cspReportOnly: config.cspReportOnly,
+  });
+
   app.addHook('onRequest', (req, reply, done) => {
     void reply.header('x-request-id', req.id);
     void reply.header('x-content-type-options', 'nosniff');
+    void reply.headers(commonHeaders);
     // 生の URL ではなく、実際に当たるルート（または デコードしたパス）で決める（SEC-052）。
     if (routePathOf(req).startsWith(API_PREFIX)) {
       void reply.header('x-api-version', '1');
@@ -78,7 +101,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.addHook('onRequest', (req, reply, done) => {
     const path = routePathOf(req);
     if (config.maintenanceMode && path.startsWith('/api/v1') && !MAINTENANCE_EXEMPT.has(path)) {
-      sendProblem(req, reply, new AppError('MAINTENANCE', { retryAfterSeconds: 300 }));
+      sendProblem(
+        req,
+        reply,
+        new AppError('MAINTENANCE', { retryAfterSeconds: 300 }),
+        config.auditLogIp,
+      );
       return;
     }
     done();
@@ -88,8 +116,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // CSV のアップロード（multipart）は、取り込みのインクリメントで専用に登録する。
   app.removeContentTypeParser('text/plain');
 
-  app.setErrorHandler((err, req, reply) => sendProblem(req, reply, err));
-  app.setNotFoundHandler((req, reply) => sendProblem(req, reply, new AppError('NOT_FOUND')));
+  app.setErrorHandler((err, req, reply) => sendProblem(req, reply, err, config.auditLogIp));
+  // 画面を配信するとき（WEB_DIST_DIR）：/api 以外で HTML を求める未知のパスは index.html（SPA のフォールバック）。
+  const web = config.webDistDir === undefined ? null : registerWebStatic(app, config.webDistDir);
+  app.setNotFoundHandler(async (req, reply) => {
+    if (web !== null && (await web.fallback(req, reply))) return reply;
+    return sendProblem(req, reply, new AppError('NOT_FOUND'), config.auditLogIp);
+  });
 
   registerHealthRoutes(app, { checkDb: deps.checkDb });
   void app.register(registerV1Routes, {

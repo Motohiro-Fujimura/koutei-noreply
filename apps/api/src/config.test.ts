@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from './config.js';
 import { TEST_AUTH_ENV, TEST_KEYS } from './test-support/config.js';
@@ -34,6 +35,8 @@ describe('loadConfig', () => {
       AUDIT_LOG_IP: 'off',
       MAINTENANCE_MODE: 'true',
       NODE_ENV: 'production',
+      PWNED_PASSWORDS_ENABLED: 'true',
+      BUILD_ID: 'b20261118',
       LOG_LEVEL: 'warn',
     });
     expect(c.port).toBe(8080);
@@ -152,6 +155,7 @@ describe('loadConfig：鍵と本番の検査（SEC-058・SEC-055・RV1-016）', 
     ...valid,
     NODE_ENV: 'production',
     PWNED_PASSWORDS_ENABLED: 'true',
+    BUILD_ID: 'b20261118',
   };
 
   it('2つの HMAC の鍵が同じ値なら起動しない（値は出さない）', () => {
@@ -210,5 +214,24 @@ describe('loadConfig：鍵と本番の検査（SEC-058・SEC-055・RV1-016）', 
     expect(() =>
       loadConfig({ ...valid, PWNED_PASSWORDS_URL: 'http://localhost:9999/range/' }),
     ).not.toThrow();
+  });
+  it('production：BUILD_ID の明示が必要（未設定・dev のままでは起動しない。開発では既定の dev を使える）', () => {
+    const { BUILD_ID: _omit, ...withoutBuildId } = prod;
+    expect(problemsOf(withoutBuildId)).toContain('BUILD_ID');
+    expect(problemsOf({ ...prod, BUILD_ID: 'dev' })).toContain('BUILD_ID');
+    expect(problemsOf({ ...prod, BUILD_ID: '   ' })).toContain('BUILD_ID');
+    expect(loadConfig({ ...prod, BUILD_ID: 'a'.repeat(64) }).buildId).toBe('a'.repeat(64)); // 境界（64文字）
+    expect(problemsOf({ ...prod, BUILD_ID: 'a'.repeat(65) })).toContain('BUILD_ID');
+    expect(loadConfig(valid).buildId).toBe('dev');
+  });
+
+  describe('WEB_DIST_DIR（画面の配信。RV6-004）', () => {
+    it('未設定なら配信しない。指定したら絶対パスにする', () => {
+      expect(loadConfig(valid).webDistDir).toBeUndefined();
+      const c = loadConfig({ ...valid, WEB_DIST_DIR: 'apps/web/dist' });
+      expect(c.webDistDir).toBeDefined();
+      expect(isAbsolute(c.webDistDir as string)).toBe(true);
+      expect(() => loadConfig({ ...valid, WEB_DIST_DIR: '' })).toThrow('WEB_DIST_DIR');
+    });
   });
 });

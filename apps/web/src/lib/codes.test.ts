@@ -23,6 +23,16 @@ describe('コードの正規化', () => {
     expect(isEnrollmentCode('ABCDEFGHJKLMNPQ!')).toBe(false);
   });
 
+  it('登録コード：26文字（運用 CLI 発行。ハイフン付き32文字）も有効。それ以外の長さは無効（RV7-014）', () => {
+    const cli = 'abcd-efgh-jklm-npqr-stuv-wxyz-23';
+    expect(cli).toHaveLength(32);
+    expect(normalizeEnrollmentCode(cli)).toHaveLength(26);
+    expect(isEnrollmentCode(normalizeEnrollmentCode(cli))).toBe(true);
+    expect(isEnrollmentCode('A'.repeat(25))).toBe(false);
+    expect(isEnrollmentCode('A'.repeat(27))).toBe(false);
+    expect(isEnrollmentCode('A'.repeat(25) + '!')).toBe(false);
+  });
+
   it('登録コード：Unicode のハイフン類（‐ ‑ – —）も除く（サーバーと同じ）', () => {
     expect(normalizeEnrollmentCode('abcd‐efgh‑jklm–npqr')).toBe('ABCDEFGHJKLMNPQR');
     expect(normalizeEnrollmentCode('ABCD—EFGH—JKLM—NPQR')).toBe('ABCDEFGHJKLMNPQR');

@@ -7,7 +7,12 @@ import { setCsrfToken } from '../../api/csrf';
 import { ACTIVE_NOTICES_KEY } from '../../components/NoticeBanner';
 import { jsonResponse, problemResponse } from '../../test/helpers';
 import { getSyncStatus, resetSyncStatus } from './syncStore';
-import { useSyncPoll, type UseSyncPollOptions, type ViewChanges } from './useSyncPoll';
+import {
+  retryAfterToMs,
+  useSyncPoll,
+  type UseSyncPollOptions,
+  type ViewChanges,
+} from './useSyncPoll';
 
 function syncBody(over: Record<string, unknown> = {}, changes: Record<string, unknown> = {}) {
   return {
@@ -161,6 +166,40 @@ describe('GET /sync のポーリング（ADR-005・設計 5.3）', () => {
     expect(syncCalls(urls)).toHaveLength(4);
   });
 
+  it('429（回数制限）で Retry-After が60秒より長ければ、その秒数だけ待ってから次を呼ぶ', async () => {
+    let n = 0;
+    const { urls } = setup(() =>
+      n++ < 1
+        ? problemResponse(429, 'RATE_LIMITED', {}, { 'Retry-After': '150' })
+        : jsonResponse(syncBody()),
+    );
+    await tick(20_500); // 1回目：429
+    expect(syncCalls(urls)).toHaveLength(1);
+    await tick(100_000); // 失敗から60秒を過ぎても、150秒たつまでは呼ばない
+    expect(syncCalls(urls)).toHaveLength(1);
+    await tick(60_000); // 失敗から150秒を過ぎた
+    expect(syncCalls(urls)).toHaveLength(2);
+    expect(getSyncStatus().failures).toBe(0);
+  });
+
+  it('429 でも Retry-After がなければ、ふつうの失敗と同じ（60秒）', async () => {
+    let n = 0;
+    const { urls } = setup(() =>
+      n++ < 1 ? problemResponse(429, 'RATE_LIMITED') : jsonResponse(syncBody()),
+    );
+    await tick(20_500);
+    await tick(60_000);
+    expect(syncCalls(urls)).toHaveLength(2);
+  });
+
+  it('retryAfterToMs：不正な値は0、長すぎる値は5分で打ち切る', () => {
+    expect(retryAfterToMs(undefined)).toBe(0);
+    expect(retryAfterToMs(0)).toBe(0);
+    expect(retryAfterToMs(Number.NaN)).toBe(0);
+    expect(retryAfterToMs(90)).toBe(90_000);
+    expect(retryAfterToMs(86_400)).toBe(300_000);
+  });
+
   it('401 は失敗として数えない（ログイン画面へ移る処理に任せる）', async () => {
     setup(() => problemResponse(401, 'UNAUTHENTICATED'));
     await tick(20_500);
@@ -215,6 +254,41 @@ describe('GET /sync のポーリング（ADR-005・設計 5.3）', () => {
     expect(getSyncStatus().newBuild).toBe(false);
     await tick(20_000);
     expect(getSyncStatus().newBuild).toBe(true);
+  });
+
+  it('ビルド ID が埋め込まれているときは、最初の応答から比べる（違えば案内を出す）', async () => {
+    vi.stubGlobal('__BUILD_ID__', 'b1');
+    try {
+      setup(() => jsonResponse(syncBody({ buildId: 'b2' })));
+      await tick(20_500);
+      expect(getSyncStatus().newBuild).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('ビルド ID が埋め込まれていて、応答が同じなら案内を出さない', async () => {
+    vi.stubGlobal('__BUILD_ID__', 'b1');
+    try {
+      setup(() => jsonResponse(syncBody({ buildId: 'b1' })));
+      await tick(20_500);
+      await tick(20_000);
+      expect(getSyncStatus().newBuild).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('埋め込みが dev のときは、最初に見た buildId を基準にする（最初が何でも案内なし）', async () => {
+    vi.stubGlobal('__BUILD_ID__', 'dev');
+    try {
+      setup(() => jsonResponse(syncBody({ buildId: 'x1' })));
+      await tick(20_500);
+      await tick(20_000);
+      expect(getSyncStatus().newBuild).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('画面を離れたら止まり、取得中の表示を消す', async () => {

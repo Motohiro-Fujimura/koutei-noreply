@@ -4,6 +4,7 @@
  *
  * 秘密の値（DB のパスワードなど）は環境変数から読み、エラーメッセージ・ログに値を出さない。
  */
+import { resolve } from 'node:path';
 import { z } from 'zod';
 
 const booleanString = z
@@ -110,6 +111,13 @@ const envSchema = z.object({
   COMMON_PASSWORDS_FILE: z.string().min(1).optional(),
   /** 画面のビルド ID との突き合わせ用（GET /sync の buildId。ADR-006）。 */
   BUILD_ID: z.string().min(1).max(64).default('dev'),
+  /** CSP を拒否せず報告だけにする（画面の誤りで動かなくなったときの一時的な切り替え。SEC-092 ②）。 */
+  CSP_REPORT_ONLY: booleanString.default(false),
+  /**
+   * 画面（apps/web の dist）を API から配信するときの、dist のフォルダ（index.html を含む）。未設定なら配信しない
+   * （開発は Vite の開発サーバーが画面を配る。RV6-004・SEC-115）。
+   */
+  WEB_DIST_DIR: z.string().min(1).optional(),
 });
 
 export interface AuthConfig {
@@ -135,6 +143,9 @@ export type Config = {
   auditLogIp: boolean;
   maintenanceMode: boolean;
   buildId: string;
+  cspReportOnly: boolean;
+  /** 画面の dist のフォルダ（絶対パス）。undefined なら画面は配信しない。 */
+  webDistDir: string | undefined;
   auth: AuthConfig;
 };
 
@@ -161,6 +172,11 @@ function productionProblems(e: z.infer<typeof envSchema>, env: NodeJS.ProcessEnv
   }
   if (new URL(e.PWNED_PASSWORDS_URL).protocol !== 'https:') {
     problems.push('PWNED_PASSWORDS_URL（本番では https: だけを使えます）');
+  }
+  // 旧い画面の検知（GET /sync の buildId。ADR-006）。未設定の既定（dev）のままだと、デプロイしても画面が新しい版に気づけない。
+  // 本番ではデプロイの設定に含めて必須にする（API 2.4、インクリメント4のセキュリティ監査 3.2）。
+  if (env['BUILD_ID'] === undefined || env['BUILD_ID'].trim() === '' || e.BUILD_ID === 'dev') {
+    problems.push('BUILD_ID（本番では dev 以外の版の識別子を明示してください）');
   }
   return problems;
 }
@@ -194,6 +210,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     auditLogIp: e.AUDIT_LOG_IP,
     maintenanceMode: e.MAINTENANCE_MODE,
     buildId: e.BUILD_ID,
+    cspReportOnly: e.CSP_REPORT_ONLY,
+    webDistDir: e.WEB_DIST_DIR === undefined ? undefined : resolve(e.WEB_DIST_DIR),
     auth: {
       loginKeyHmacKey: e.LOGIN_KEY_HMAC_KEY,
       enrollCodeHmacKey: e.ENROLL_CODE_HMAC_KEY,

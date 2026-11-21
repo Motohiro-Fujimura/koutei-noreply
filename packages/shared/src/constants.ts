@@ -110,6 +110,13 @@ export const LOGIN_LOCK = { maxFailures: 5, lockSeconds: 15 * 60 } as const;
 export const INITIAL_PASSWORD_VALID_HOURS = 72;
 export const ENROLL_CODE_VALID_HOURS = 24;
 
+/**
+ * 第二要素の登録コードの長さ（英数字。ハイフン・空白を除いた文字数。RV7-014）。
+ * ENROLL_CODE_LENGTH：画面から発行するコード（16文字）。STRONG_ENROLL_CODE_LENGTH：運用 CLI が発行するコード（26文字。表示は4文字ごとのハイフン付き）。
+ */
+export const ENROLL_CODE_LENGTH = 16;
+export const STRONG_ENROLL_CODE_LENGTH = 26;
+
 /** パスワードの長さ（コードポイント。DES-050 (8)）。 */
 export const PASSWORD_LENGTH = { min: 12, max: 128 } as const;
 
@@ -129,3 +136,69 @@ export const TOTP = {
   window: 1,
   issuer: '工程管理システム',
 } as const;
+
+/** 管理者が伏せ字にした変更履歴の値（DB の ops_redact_history_value が入れる文。データ編 2.10、SEC-093 ②）。 */
+export const HISTORY_REDACTED_VALUE = '（管理者が伏せ字にしました）';
+
+/**
+ * CSV 出力（#58）の回数の制限としきい値（SEC-098 ③・SEC-003・SEC-006。インクリメント7。PMO 確認待ちの暫定値）。
+ *  - perMinute：同じ利用者の1分あたりの出力の上限。超えたら 429 RATE_LIMITED（タスクごとのメモリの固定窓）。
+ *  - maxConcurrent：1つのタスク（プロセス）で同時に実行する出力の本数（全利用者の合計）。超えたら 429。
+ *    20,000件・メモ最長（2,000文字）の出力は、ローカルの計測で1本あたりメモリを約 330MB 使うため（タスクは 1GB）、
+ *    別々の利用者が同時に送ってもメモリを使い切らないよう、全体でも絞る（SEC-098 ②。stg で再測定して決める）。
+ *  - daily*：直近24時間の出力の回数・合計の行数。超えたら警報用の構造化ログ（csv_export_threshold）を出すだけで、止めない
+ *    （正当な大量出力を止めないため。通知は CloudWatch のメトリクスフィルター）。
+ */
+export const EXPORT_LIMITS = {
+  perMinute: 5,
+  maxConcurrent: 2,
+  dailyCountAlarm: 30,
+  dailyRowsAlarm: 200_000,
+} as const;
+
+/**
+ * 構造化ログの `securityEvent` の値（ADR-007・SEC-006・SEC-055 ③・SEC-062。CloudWatch Logs のメトリクスフィルターが数える）。
+ * 値は増やしてよいが、既存の名前は変えない（アラームの条件になるため）。
+ */
+export const SECURITY_LOG_EVENTS = [
+  'admin_event',
+  'account_locked',
+  'admin_account_locked',
+  'locked_attempt',
+  'mfa_failure',
+  'reauth_failure',
+  'csv_export',
+  'csv_export_threshold',
+  'rate_limited',
+  'service_busy',
+  'pwned_check_failed',
+  'csp_report_only',
+] as const;
+export type SecurityLogEvent = (typeof SECURITY_LOG_EVENTS)[number];
+
+/**
+ * Content-Security-Policy（基本設計 DES-023・SEC-018・SEC-092 ②・SEC-122）。API の応答（HTML・資産・JSON すべて）に付ける値と、
+ * 画面側の確認スクリプト（apps/web/scripts/check-csp.mjs）が読む値の、唯一の定義。名前を変えないこと。
+ *
+ * 既定はすべて拒否（default-src 'none'）にし、画面が動くために要る取得元だけを明示する。
+ *  - script-src・style-src・font-src・connect-src・manifest-src は自分のオリジン（'self'）だけ。インラインのスクリプト・スタイル・
+ *    eval・外部の資源を許さない（画面は静的な CSS とバンドルだけを使う。W7-1）。
+ *  - img-src 'self' data:：QR コードを画面の中で生成して data: で出すため（SEC-017）。
+ *  - base-uri 'none'・object-src 'none'・form-action 'self'・frame-ancestors 'none'：base の差し替え・プラグイン・
+ *    フォームの送信先の変更・埋め込みを断つ。
+ */
+export const CONTENT_SECURITY_POLICY_DIRECTIVES = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "img-src 'self' data:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+] as const;
+
+export const CONTENT_SECURITY_POLICY: string = CONTENT_SECURITY_POLICY_DIRECTIVES.join('; ');

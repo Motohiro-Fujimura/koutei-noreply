@@ -66,6 +66,28 @@ describe('SCR-03 多要素認証の登録', () => {
     expect(document.body.innerHTML).not.toContain('ABCDEFGHJKLMNPQR');
   });
 
+  it('運用 CLI が出す26文字（ハイフン付き32文字）の登録コードで登録を始められる（RV7-014）', async () => {
+    const api = stubApi({
+      'GET /auth/session': restricted,
+      'POST /auth/mfa/enroll': () => enrollment,
+    });
+    renderApp('/mfa/enroll');
+    await enterCode('abcd-efgh-jklm-npqr-stuv-wxyz-23');
+    expect(api.calls('POST', '/auth/mfa/enroll')[0]?.body).toEqual({
+      enrollmentCode: 'ABCDEFGHJKLMNPQRSTUVWXYZ23',
+    });
+    expect(await screen.findByRole('img', { name: m.qrAlt })).toBeInTheDocument();
+    expect(screen.getByLabelText('確認コード（必須）')).toBeInTheDocument();
+  });
+
+  it('16文字・26文字以外（例：20文字）の登録コードは送らない', async () => {
+    const api = stubApi({ 'GET /auth/session': restricted });
+    renderApp('/mfa/enroll');
+    await enterCode('ABCD-EFGH-JKLM-NPQR-STUV');
+    expect((await screen.findAllByText(new RegExp(m.codeFormat))).length).toBeGreaterThan(0);
+    expect(api.calls('POST', '/auth/mfa/enroll')).toHaveLength(0);
+  });
+
   it('スマートフォン：QR は出さず、認証アプリで開くボタン（otpauth:）とキーを前面に出す', async () => {
     setPhone(true);
     stubApi({ 'GET /auth/session': restricted, 'POST /auth/mfa/enroll': () => enrollment });

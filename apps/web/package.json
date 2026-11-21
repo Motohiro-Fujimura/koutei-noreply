@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "check:csp": "node scripts/check-csp.mjs",
     "perf:gantt": "vite build --config vite.perf.config.ts && node scripts/measure-gantt.mjs"
   },
   "dependencies": {
