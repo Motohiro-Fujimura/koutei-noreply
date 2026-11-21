@@ -155,3 +155,7 @@
 | 2026-11-21 | 【インクリメント6・7】PMO の再検証に合格（format・lint・typecheck・build・check:csp、テスト infra 306・shared 281・api 533・web 724、audit 0）。code-reviewer に4回目の再レビュー、security-auditor に差分の再監査を依頼 | PMO |
 | 2026-11-21 | 【インクリメント6・7】コードの再レビュー（4回目）に合格（Critical 0・Major 0、新規 Minor 3：RV6-028・029・RV7-019、Info 2）。セキュリティの再監査を待つ | code-reviewer／PMO |
 | 2026-11-21 | 【インクリメント6・7】セキュリティの差分再監査は条件付き合格（Critical 0・High 0。Medium は既存の SEC-054 のみ。新規 SEC-138 Info・SEC-139 Low・SEC-140 Info）。レビューのゲートを通過し、コミットの承認待ち | security-auditor／PMO |
+| 2026-11-21 | 【インクリメント6・7】発注者の承認を得てコミット ced80df。作業ログ docs/commit-log/20261121-1054_ced80df.md を作成（次のコミットに含める） | PMO |
+| 2026-11-21 | 【判断】発注者の決定：SEC-054 は内蔵の921件で足りるとする（漏えい照会で補う。照会失敗中のリスクを受け入れ）。SEC-139 は残るリスクとして受け入れ。SEC-135 ② は一時の PGPASSFILE（stg の (n) で記録に残らないことを確認）。CSV 出力の制限値は stg で測ってから決める | 発注者／PMO |
+| 2026-11-21 | 【SEC-054】backend が本番の起動時の警告を修正（漏えい照会が有効なら内蔵の一覧でも警告せず info を出す。照会が無効で1万件未満のときだけ警告）。services.test.ts を追加、api 単体 536 件合格。実装メモ 5.11.5 | backend／PMO |
+| 2026-11-21 | 【判断の反映】system-architect が ADR-003（v更新）・基本設計書 v1.4・ADR-010（H-5・H-6・H-7・I）・設計整合性チェック v0.20（20.9）・詳細設計 API/データ v0.20 に反映。NFR-008 は件数を定めておらず変更要求は不要。PMO が環境構成.md の判断待ち 18 と実装メモ L-7 を「(A) に決定」に更新 | system-architect／PMO |

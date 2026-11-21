@@ -19,8 +19,11 @@ import {
   type SensitiveGate,
 } from './rate-limit.js';
 
-/** 本番で、この件数未満の一覧（＝組み込みのものだけ）なら警告する（SEC-054②。設計は上位10万件程度）。 */
-export const COMMON_PASSWORDS_PRODUCTION_MIN = 10_000;
+/**
+ * 本番で Pwned Passwords の照会が無効のとき、この件数未満の一覧（＝組み込みのものだけ）なら警告する。
+ * 組み込み一覧＋Pwned 照会を基準とする（SEC-054 / RV7-019、発注者の決定 2026-11-21）ので、照会が有効なら警告しない。
+ */
+export const COMMON_PASSWORDS_MIN_WITHOUT_PWNED = 10_000;
 
 export interface ExportLimits {
   perMinute: number;
@@ -53,21 +56,30 @@ export interface AuthServices {
 /** #8 の結果の保持時間の既定（10秒。お知らせを書き込んだタスクでは即座に捨てる）。 */
 export const ACTIVE_NOTICE_CACHE_MS = 10_000;
 
+/** 起動時の一覧の状態のログ。照会が無効で一覧も小さいときだけ、実際の抜けとして警告する。 */
+export function logCommonPasswordsStatus(
+  logger: Pick<Logger, 'warn' | 'info'>,
+  entries: number,
+  pwnedEnabled: boolean,
+): void {
+  if (!pwnedEnabled && entries < COMMON_PASSWORDS_MIN_WITHOUT_PWNED) {
+    logger.warn(
+      { entries, minimum: COMMON_PASSWORDS_MIN_WITHOUT_PWNED },
+      'Pwned Passwords lookup is disabled and the common-password list is small; enable PWNED_PASSWORDS_ENABLED or set COMMON_PASSWORDS_FILE (NFR-008, SEC-054)',
+    );
+    return;
+  }
+  logger.info({ entries, pwnedEnabled }, 'common-password list loaded');
+}
+
 export function createAuthServices(
   deps: Pick<AuthServices, 'config' | 'logger' | 'prisma'> & Partial<AuthServices>,
 ): AuthServices {
   const { config, logger, prisma } = deps;
   const commonPasswords =
     deps.passwordPolicy === undefined ? loadCommonPasswords(config.auth.commonPasswordsFile) : null;
-  if (
-    commonPasswords !== null &&
-    config.nodeEnv === 'production' &&
-    commonPasswords.size < COMMON_PASSWORDS_PRODUCTION_MIN
-  ) {
-    logger.warn(
-      { entries: commonPasswords.size, minimum: COMMON_PASSWORDS_PRODUCTION_MIN },
-      'common-password list is the small built-in one only; set COMMON_PASSWORDS_FILE (NFR-008, SEC-054)',
-    );
+  if (commonPasswords !== null && config.nodeEnv === 'production') {
+    logCommonPasswordsStatus(logger, commonPasswords.size, config.auth.pwnedPasswordsEnabled);
   }
   return {
     config,
