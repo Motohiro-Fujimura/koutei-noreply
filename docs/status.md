@@ -159,3 +159,11 @@
 | 2026-11-21 | 【判断】発注者の決定：SEC-054 は内蔵の921件で足りるとする（漏えい照会で補う。照会失敗中のリスクを受け入れ）。SEC-139 は残るリスクとして受け入れ。SEC-135 ② は一時の PGPASSFILE（stg の (n) で記録に残らないことを確認）。CSV 出力の制限値は stg で測ってから決める | 発注者／PMO |
 | 2026-11-21 | 【SEC-054】backend が本番の起動時の警告を修正（漏えい照会が有効なら内蔵の一覧でも警告せず info を出す。照会が無効で1万件未満のときだけ警告）。services.test.ts を追加、api 単体 536 件合格。実装メモ 5.11.5 | backend／PMO |
 | 2026-11-21 | 【判断の反映】system-architect が ADR-003（v更新）・基本設計書 v1.4・ADR-010（H-5・H-6・H-7・I）・設計整合性チェック v0.20（20.9）・詳細設計 API/データ v0.20 に反映。NFR-008 は件数を定めておらず変更要求は不要。PMO が環境構成.md の判断待ち 18 と実装メモ L-7 を「(A) に決定」に更新 | system-architect／PMO |
+| 2026-11-21 | 発注者の承認を得てコミット ed60442（stg 前の判断の反映と ced80df の作業ログ）。作業ログ 20261121-1120_ed60442.md を作成（次のコミットに含める） | PMO |
+| 2026-11-21 | 【stg の準備】devops に RV6-028（verify-image.sh の強化）・RV6-029（ARM64 の CI と手元での再試行）・RV6-030 を、tech-writer にライセンス一覧などからパスワード一覧の項目を外す作業を並列で依頼 | PMO |
+| 2026-11-21 | 【stg の準備】tech-writer が THIRD_PARTY_NOTICES.md に「外部のパスワード一覧は同梱しない」節を追加し、実装メモの古い10万件の記述4か所に取り下げの注記。続けて SEC-093 ①（date-fns の表示）を依頼。config.ts:110 のコメントの「上位10万件など」は backend に次の機会に直してもらう | tech-writer／PMO |
+| 2026-11-21 | 【SEC-093 ①】tech-writer が THIRD_PARTY_NOTICES.md に date-fns 3.6.0（MIT）の節を追加。B-81 の件数を「25種類・32の版」に訂正の注記。新たに判明：Mantine・React・TanStack Query など web の本番依存の大半の表示が一覧にない（MIT は表示の同梱が条件）。リリース前に方針（自動生成で統合／別レポート）を決める | tech-writer／PMO |
+| 2026-11-21 | 【stg の準備】前のセッションの終了で devops の作業が中断（途中の変更は作業ツリーに残存）。Docker エンジンを docker desktop start で再起動し、devops に再開を依頼 | PMO |
+| 2026-11-21 | 【stg の準備】devops が RV6-028（動き続けの確認・画面と API の応答の確認をスクリプトに）・RV6-029（CI の image を x86_64／arm64 の行列に、stg の確認 (u)）・RV6-030 を完了。smoke-lib.mjs の不具合（ビルド ID の埋め込みがバッククォートで、stg の smoke が必ず失敗する）を発見し修正。amd64 で verify-image.sh 全合格。ARM64 は CI に委ねた。C: の空きが約 2.7GB で Docker エンジンが2回落ちた。PMO の再検証と code-reviewer の確認を依頼 | devops／PMO |
+| 2026-11-21 | 【stg の準備】コードの再レビュー（5回目）に合格（Critical 0・Major 0。新規 Minor 1：RV6-032 ビルド ID の形、Info 3：RV6-033〜035）。RV6-028・RV7-019 は閉じ、RV6-029 は CI の記録に持ち越し、RV6-030 は RV6-033 へ | code-reviewer／PMO |
+| 2026-11-21 | 【stg の準備】PMO の再検証に合格（format・lint・typecheck・build・check:csp、テスト infra 307（6省略）・shared 281・api 536・web 724、audit 0）。コミットの承認待ち。C: の空きが 1.1GB まで減少、Docker のディスクを F: へ移す手順を発注者に案内 | PMO |

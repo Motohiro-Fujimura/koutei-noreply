@@ -10,7 +10,9 @@
 #
 # 確認の内容：構成（非 root・画面・RDS の CA・ビルド ID・script と cat・エンジンのファイル）、読み取り専用のルート、
 # entrypoint の拒否（引数・環境変数・PATH の乗っ取り）、許可した環境変数だけでの起動（docker run -d ＋ docker inspect ＋
-# docker rm -f。待ち続けるタスクで止まらない）、--network none --read-only での prisma と migrate の起動、BUILD_ID の不一致。
+# docker rm -f。待ち続けるタスクで止まらない。app・ops・restore は待った後も running であること）、app の HTTP の確認
+# （docker exec。/ の CSP・no-cache・build-id、DB なしの /healthz が 503、認証なしの /api/v1/sync が 401。RV6-028）、
+# --network none --read-only での prisma と migrate の起動、BUILD_ID の不一致。
 # 終了コード：0 すべて合格、1 不合格、2 使い方・Docker の誤り。
 
 # Git Bash（MSYS）が、/app/... のようなコンテナ内のパスを Windows のパスに変換しないようにする
@@ -33,6 +35,9 @@ case "$build_id" in
   *[!A-Za-z0-9._-]* | "" | dev) echo "ビルド ID は 1〜64文字の英数字・._-（dev 以外）" >&2; exit 2 ;;
 esac
 
+# root は、Git Bash（MSYS）では docker.exe に渡せる Windows のパス（pwd -W）。それ以外は pwd
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && { pwd -W 2>/dev/null || pwd; }) || exit 2
+
 docker info >/dev/null 2>&1 || { echo "Docker に接続できません（Docker Desktop を起動してください）" >&2; exit 2; }
 
 failures=0
@@ -46,8 +51,6 @@ ok() { echo "[合格] $*"; }
 ng() { echo "[不合格] $*" >&2; failures=$((failures + 1)); }
 
 if [ "$build" -eq 1 ]; then
-  # Git Bash（MSYS）では、docker.exe に Windows のパス（pwd -W）を渡す。それ以外は pwd
-  root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && { pwd -W 2>/dev/null || pwd; }) || exit 2
   echo "== ビルド：$image（BUILD_ID=$build_id）"
   docker build --build-arg "BUILD_ID=$build_id" --tag "$image" "$root" || { echo "ビルドに失敗しました" >&2; exit 1; }
 fi
@@ -125,7 +128,62 @@ wait_exit() { # 使い方：wait_exit <コンテナ> <秒>。終了していれ�
   done
   return 1
 }
-start() { # 使い方：start <名前> <期待> <docker run の引数…>。期待：exit1＝終了コード 1、alive＝動き続ける、または 2 以外で終了
+# 期待する CSP：@app/shared の CONTENT_SECURITY_POLICY（packages/shared/src/constants.ts の配列を "; " でつないだ値）。
+# ソースから読む（node なしの Git Bash・CI のどちらでも動く）。読めなければ空（app の確認が不合格になる）
+expected_csp() {
+  sed -n '/CONTENT_SECURITY_POLICY_DIRECTIVES = \[/,/\] as const/p' "$root/packages/shared/src/constants.ts" 2>/dev/null \
+    | sed -n 's/^[[:space:]]*"\(.*\)",[[:space:]]*$/\1/p' | awk 'NR > 1 { printf "; " } { printf "%s", $0 }'
+}
+
+# app の HTTP の確認（RV6-028 b）。コンテナの中の node で 127.0.0.1:3000 へ。smoke-lib.mjs の checkIndex・checkSyncRequiresAuth を使う
+APP_CHECK='
+const L = await import("/app/bin/smoke-lib.mjs");
+const base = "http://127.0.0.1:3000";
+const get = async (p) => {
+  const r = await fetch(base + p, { redirect: "manual", signal: AbortSignal.timeout(10000) });
+  const headers = {};
+  r.headers.forEach((v, k) => { headers[k] = v; });
+  return { status: r.status, headers, body: await r.text() };
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let index;
+for (let i = 0; i < 30 && !index; i += 1) {
+  try { index = await get("/"); } catch { await sleep(1000); }
+}
+if (!index) { console.log("app に接続できない（30秒）"); process.exit(1); }
+const problems = [];
+const scripts = [];
+for (const p of L.extractScriptPaths(index.body).slice(0, 8)) {
+  const r = await get(p);
+  if (r.status === 200) scripts.push(r.body); else problems.push(p + " の応答が " + r.status);
+}
+problems.push(...L.checkIndex(index, scripts, process.env.EXPECT_BUILD_ID));
+if (index.headers["content-security-policy"] !== process.env.EXPECT_CSP)
+  problems.push("CSP が @app/shared の CONTENT_SECURITY_POLICY と違う：" + index.headers["content-security-policy"]);
+try {
+  const h = await get("/healthz");
+  if (h.status !== 503) problems.push("/healthz の応答が " + h.status + "（DB なしでは 503 が必要）");
+} catch { problems.push("/healthz に接続できない"); }
+try { problems.push(...L.checkSyncRequiresAuth(await get("/api/v1/sync?since=0"))); }
+catch { problems.push("/api/v1/sync に接続できない"); }
+for (const p of problems) console.log(p);
+process.exit(problems.length === 0 ? 0 : 1);
+'
+app_http_checks() { # 使い方：app_http_checks <コンテナ>
+  csp=$(expected_csp)
+  if [ -z "$csp" ]; then ng "app の HTTP：期待する CSP を packages/shared/src/constants.ts から読めない"; return; fi
+  if out=$(docker exec -e "EXPECT_BUILD_ID=$build_id" -e "EXPECT_CSP=$csp" "$1" node --input-type=module -e "$APP_CHECK" 2>&1); then
+    ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401"
+  else
+    ng "app の HTTP の確認：$out"
+  fi
+}
+
+# 使い方：start <名前> <期待> <docker run の引数…>
+#   exit1   ＝120秒以内に終了コード 1 で終わる
+#   running ＝10秒待った後も running（ops・restore・app。早く終了したら終了コードに関わらず不合格。RV6-028 a）
+#   smoke   ＝10秒待った後も running（接続できない間は最大1分再試行する）、または接続できず終了コード 1 で終わった
+start() {
   name=$1; expect=$2; shift 2
   # shellcheck disable=SC2086
   cid=$(docker run -d --init $SEC "$@") || { ng "$name：起動できない"; return; }
@@ -139,22 +197,28 @@ start() { # 使い方：start <名前> <期待> <docker run の引数…>。期�
   code=$(docker inspect -f '{{.State.ExitCode}}' "$cid")
   logs=$(docker logs "$cid" 2>&1 | tail -5)
   if echo "$logs" | grep -q '^entrypoint:'; then ng "$name：entrypoint の検査で拒否された：$logs"; docker rm -f "$cid" >/dev/null 2>&1; return; fi
-  if [ "$expect" = "exit1" ]; then
-    if [ "$code" -eq 1 ]; then ok "$name：検査を通り、接続できず終了コード 1"; else ng "$name：終了コード $code（期待 1）：$logs"; fi
-  else
-    if [ "$status" = "running" ] || { [ "$status" = "exited" ] && [ "$code" -ne 2 ]; }; then ok "$name：起動した（$status）"; else ng "$name：$status 終了コード $code：$logs"; fi
-  fi
+  case "$expect" in
+    exit1)
+      if [ "$code" -eq 1 ]; then ok "$name：検査を通り、接続できず終了コード 1"; else ng "$name：終了コード $code（期待 1）：$logs"; fi ;;
+    smoke)
+      if [ "$status" = "running" ]; then ok "$name：起動し、待った後も動いている（再試行中）"
+      elif [ "$status" = "exited" ] && [ "$code" -eq 1 ]; then ok "$name：検査を通り、接続できず終了コード 1"
+      else ng "$name：$status 終了コード $code：$logs"; fi ;;
+    *)
+      if [ "$status" = "running" ]; then ok "$name：起動し、待った後も running"; else ng "$name：$status 終了コード $code（running が必要）：$logs"; fi ;;
+  esac
+  if [ "$name" = "app" ] && [ "$status" = "running" ]; then app_http_checks "$cid"; fi
   docker rm -f "$cid" >/dev/null 2>&1
 }
 start migrate exit1 --network none --entrypoint /app/bin/migrate-entrypoint.sh -e MIGRATION_DATABASE_URL="$DBM" "$image" deploy
 start purge exit1 --network none --entrypoint /app/bin/purge-entrypoint.sh -e DATABASE_URL="$DB" -e LOG_LEVEL=info "$image" purge --hourly
 start backup exit1 --network none --entrypoint /app/bin/backup-entrypoint.sh -e BACKUP_S3_BUCKET=koutei-ci-bucket \
   -e BACKUP_S3_REGION=ap-northeast-3 -e BACKUP_DATABASE_URL="$DB" "$image" backup
-start ops alive --entrypoint /app/bin/ops-entrypoint.sh -e OPS_DATABASE_URL='postgresql://app_ops@127.0.0.1:1/koutei?sslmode=verify-full' "$image"
-start restore alive --entrypoint /app/bin/restore-entrypoint.sh "$image"
-start smoke alive --entrypoint /app/bin/smoke-entrypoint.sh -e SMOKE_BASE_URL=https://127.0.0.1:1 -e BUILD_ID="$build_id" "$image" run
+start ops running --entrypoint /app/bin/ops-entrypoint.sh -e OPS_DATABASE_URL='postgresql://app_ops@127.0.0.1:1/koutei?sslmode=verify-full' "$image"
+start restore running --entrypoint /app/bin/restore-entrypoint.sh "$image"
+start smoke smoke --entrypoint /app/bin/smoke-entrypoint.sh -e SMOKE_BASE_URL=https://127.0.0.1:1 -e BUILD_ID="$build_id" "$image" run
 # 形式の正しい（検査用の）鍵を渡し、アプリの設定の検査を通して起動させる（DB に接続できなくても起動する）
-start app alive -e PWNED_PASSWORDS_ENABLED=false -e PORT=3000 -e BUILD_ID="$build_id" -e WEB_DIST_DIR=/app/web -e DATABASE_URL="$DB" \
+start app running -e PWNED_PASSWORDS_ENABLED=true -e PORT=3000 -e BUILD_ID="$build_id" -e WEB_DIST_DIR=/app/web -e DATABASE_URL="$DB" \
   -e LOGIN_KEY_HMAC_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= -e ENROLL_CODE_HMAC_KEY=ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA= -e TOTP_ENCRYPTION_KEYS=1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= "$image"
 
 echo "== BUILD_ID の不一致（RV6-018）"

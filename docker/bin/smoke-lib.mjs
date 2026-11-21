@@ -45,9 +45,11 @@ export function checkIndex(index, scriptBodies, expectedBuildId) {
   const meta = extractBuildIdMeta(index.body);
   if (meta === null) problems.push('index.html に <meta name="build-id"> がない');
   else if (meta !== expectedBuildId) problems.push('meta の build-id が期待する値と違う');
-  const needle = JSON.stringify(expectedBuildId);
+  // 埋め込みの文字列は、ビルドの出力で "…"・'…'・`…` のどれかになる（Vite は定数をテンプレートリテラルにすることがある）。
+  // 引用符を含めて照合するので、長い別の ID の一部とは一致しない
+  const needles = ['"', "'", '`'].map((q) => q + expectedBuildId + q);
   if (scriptBodies.length === 0) problems.push('index.html に /assets/ の script がない');
-  else if (!scriptBodies.some((b) => b.includes(needle)))
+  else if (!scriptBodies.some((b) => needles.some((n) => b.includes(n))))
     problems.push('画面の JS に埋め込まれたビルド ID が期待する値と違う（__BUILD_ID__）');
   return problems;
 }

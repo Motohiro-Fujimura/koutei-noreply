@@ -240,7 +240,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### SVAR React Gantt 2.8.2 (MIT) and its @svar-ui/* dependencies
 
-Used by: `apps/web/src/features/gantt` (SCR-08, ADR-008; pinned to 2.8.2). Original: https://svar.dev/react/gantt/ . The package pulls in the `@svar-ui/*` family (MIT, same vendor) and date-fns (MIT). The component is bundled into the web app; its default external icon font (cdn.svar.dev) is disabled with `fonts={false}` and no font is requested from outside (design 16-7).
+Used by: `apps/web/src/features/gantt` (SCR-08, ADR-008; pinned to 2.8.2). Original: https://svar.dev/react/gantt/ . The package pulls in the `@svar-ui/*` family (MIT, same vendor) and date-fns (MIT). The `@svar-ui/*` packages in `pnpm-lock.yaml` are 25 package names in 32 versions (for example `lib-dom` in 4 versions, `lib-state` in 3, `lib-data-provider` and `lib-react` in 2 each); all are MIT and carry the same XB Software license text below. The component is bundled into the web app; its default external icon font (cdn.svar.dev) is disabled with `fonts={false}` and no font is requested from outside (design 16-7).
 
 ```
 MIT License
@@ -254,6 +254,40 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+### date-fns 3.6.0 (MIT)
+
+Used by: a dependency of SVAR React Gantt (`@svar-ui/gantt-store` and `@svar-ui/react-gantt`; resolved to a single version, 3.6.0, in `pnpm-lock.yaml`). It is not a direct dependency of `apps/web`. It is bundled into the web app together with the Gantt component. Original: https://date-fns.org/ . The license text below is the `LICENSE.md` of the installed package.
+
+```
+MIT License
+
+Copyright (c) 2021 Sasha Koss and Lesha Koss https://kossnocorp.mit-license.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Not included: external password lists
+
+The product does not bundle or credit any external "common passwords" list (for example SecLists). The list used by `apps/api/src/auth/common-passwords.ts` is built into the application: 921 entries generated in the source from common words combined with common suffixes, plus keyboard patterns. It was written by the project, has no external origin, and needs no notice. Leaked passwords are additionally rejected by querying the Pwned Passwords range API (a service call at run time; no data set is distributed).
+
+Decision: on 2026-11-21 the client decided to use only this built-in list plus the Pwned Passwords lookup (ADR-003, basic design chapter 9, SEC-054). The earlier plan to bundle a SecLists top-100k list is dropped. If an external list is ever added (for example through `COMMON_PASSWORDS_FILE` or by bundling), its source and license must be added to this file first.
 
 ## Test-only dependency (not shipped)
 

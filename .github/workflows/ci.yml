@@ -126,11 +126,22 @@ jobs:
       - run: pnpm --filter @app/web check:csp
 
   image:
-    name: コンテナイメージのビルドと検査（push はしない。SEC-115）
+    name: コンテナイメージのビルドと検査（${{ matrix.arch }}。push はしない。SEC-115）
     # リポジトリ直下の Dockerfile（多段ビルド・非 root・読み取り専用のルート・画面を同梱）をビルドし、
-    # 構成と entrypoint の引数の拒否を確かめる。レジストリへの push・資格情報は使わない。
-    # 本番用のビルド（ARM64・基底イメージのダイジェスト固定・ECR への push）はリリースのワークフロー（別）で行う。
-    runs-on: ubuntu-latest
+    # 構成・entrypoint の拒否・起動・app の HTTP を確かめる。レジストリへの push・資格情報は使わない。
+    # **x86_64 と ARM64 の両方**で行う（RV6-029）。本番の Fargate は ARM64 のため、@node-rs/argon2 の musl-arm64 の
+    # ネイティブ部品・Prisma の linux-musl-arm64 のエンジンが入って動くことは、ARM64 の実機（ネイティブの
+    # ランナー ubuntu-24.04-arm。エミュレーションは使わない）でだけ確かめられる。
+    # 本番用のビルド（基底イメージのダイジェスト固定・ECR への push）はリリースのワークフロー（別）で行う。
+    strategy:
+      fail-fast: false # 片方が落ちても、もう片方の結果を見られるようにする
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       BUILD_ID: ci-${{ github.sha }}
@@ -138,9 +149,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: ビルド（x86_64。Dockerfile の手順の確認）
+      - name: アーキテクチャの確認（ネイティブのランナーであること）
+        run: |
+          echo "uname -m: $(uname -m)"
+          case "${{ matrix.arch }}:$(uname -m)" in
+            x86_64:x86_64 | arm64:aarch64) ;;
+            *) echo "ランナーの向きが想定と違う" >&2; exit 1 ;;
+          esac
+      - name: ビルド（Dockerfile の手順の確認。ランナーと同じ向き）
         run: docker build --build-arg "BUILD_ID=${BUILD_ID}" --tag koutei-ci:test .
-      # 構成・読み取り専用のルート・entrypoint の拒否・許可した環境変数だけでの起動・--network none での prisma・ビルド ID の不一致を、
+      # 構成・読み取り専用のルート・entrypoint の拒否・許可した環境変数だけでの起動（app・ops・restore は待った後も running）・
+      # app の HTTP（/ の CSP・/healthz の 503・認証なしの /sync の 401）・--network none での prisma・ビルド ID の不一致を、
       # 1つのスクリプトで確かめる。**同じスクリプトを手元の Docker（Git Bash）でも流せる**（docker/verify-image.sh）。
       # 起動の確認は docker run -d ＋ docker inspect ＋ docker rm -f（待ち続けるタスクで止まらない。RV6-024）。
       # Alpine（busybox ash）での確認になる（RV6-016）

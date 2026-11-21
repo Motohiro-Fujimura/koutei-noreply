@@ -37,17 +37,22 @@ const toPosix = (p: string): string =>
 let root: string;
 const log = () =>
   existsSync(join(root, 'calls.log')) ? readFileSync(join(root, 'calls.log'), 'utf8') : '';
+/** 偽のコマンドが受け取った環境変数の名前（1行1件。値は記録しない） */
+const envNames = () =>
+  existsSync(join(root, 'envs.log')) ? readFileSync(join(root, 'envs.log'), 'utf8') : '';
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'koutei-entry-'));
   cpSync(join(REPO, 'docker', 'bin'), join(root, 'bin'), { recursive: true });
   mkdirSync(join(root, 'stubs'));
   mkdirSync(join(root, 'migrate', 'node_modules', '.bin'), { recursive: true });
+  // 呼び出しと、受け取った環境変数の名前（値は記録しない。RV6-030）を記録する
   const stub =
-    '#!/bin/sh\nprintf \'%s\\n\' "$(basename "$0") $*" >> "$(dirname "$0")/__UP__/calls.log"\n';
+    '#!/bin/sh\nprintf \'%s\\n\' "$(basename "$0") $*" >> "$(dirname "$0")/__UP__/calls.log"\n' +
+    'env | while IFS= read -r l; do case $l in *=*) printf \'%s\\n\' "${l%%=*}" ;; esac; done >> "$(dirname "$0")/__UP__/envs.log"\n';
   for (const name of ['node', 'sleep', 'pg_dump', 'aws']) {
     const p = join(root, 'stubs', name);
-    writeFileSync(p, stub.replace('__UP__', '..'));
+    writeFileSync(p, stub.replaceAll('__UP__', '..'));
     chmodSync(p, 0o755);
   }
   if (!posix) {
@@ -86,12 +91,13 @@ beforeAll(() => {
     chmodSync(p, 0o755);
   }
   const prisma = join(root, 'migrate', 'node_modules', '.bin', 'prisma');
-  writeFileSync(prisma, stub.replace('__UP__', '../../..'));
+  writeFileSync(prisma, stub.replaceAll('__UP__', '../../..'));
   chmodSync(prisma, 0o755);
 });
 
 function run(script: string, args: string[], env: Record<string, string> = {}) {
   writeFileSync(join(root, 'calls.log'), '');
+  writeFileSync(join(root, 'envs.log'), '');
   const r = spawnSync('sh', [toPosix(join(root, 'bin', script)), ...args], {
     env: {
       PATH: `${join(root, 'stubs')}${delimiter}${process.env['PATH'] ?? ''}`,
@@ -100,7 +106,7 @@ function run(script: string, args: string[], env: Record<string, string> = {}) {
     },
     encoding: 'utf8',
   });
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: log() };
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: log(), envNames: envNames() };
 }
 
 const DB = 'postgresql://app_x:secret-value@db.example.invalid:5432/koutei?sslmode=verify-full';
@@ -355,6 +361,10 @@ describe.skipIf(!hasSh)(
         // になりうるが、その場合も、固定のコマンドにその変数は渡らない
         expect([0, 2], name).toContain(r.code);
         if (r.code === 2) expect(r.calls).toBe('');
+        // どちらの場合も、偽の node・sleep に、識別子でない名前の変数は渡らない（dash は消す。拒否なら何も実行しない）
+        expect(r.envNames.split('\n'), name).not.toContain(name);
+        // 0 で終わったなら、偽のコマンドが実際に呼ばれ、環境変数の名前を記録できている（記録の仕組みの確認）
+        if (r.code === 0) expect(r.envNames.split('\n'), name).toContain('NODE_ENV');
       }
     });
 

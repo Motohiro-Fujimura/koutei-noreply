@@ -43,6 +43,21 @@ describe('スモークテストの判定', () => {
     expect(problems).toEqual([]);
   });
 
+  it('JS の埋め込みが、テンプレートリテラル・単引用符でも合格（Vite の出力。RV6-028）。長い別の ID の一部は不合格', () => {
+    for (const js of ['function a(){return`b-1`}', "var o='b-1'"]) {
+      expect(
+        lib.checkIndex({ status: 200, headers: GOOD_HEADERS, body: HTML('b-1') }, [js], 'b-1'),
+        js,
+      ).toEqual([]);
+    }
+    const p = lib.checkIndex(
+      { status: 200, headers: GOOD_HEADERS, body: HTML('b-1') },
+      ['var o="b-10"'],
+      'b-1',
+    );
+    expect(p.join()).toContain('__BUILD_ID__');
+  });
+
   it('meta だけ一致して JS の埋め込みが違えば不合格（取り違え）。逆も不合格', () => {
     const a = lib.checkIndex(
       { status: 200, headers: GOOD_HEADERS, body: HTML('b-1') },
