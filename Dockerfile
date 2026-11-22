@@ -48,6 +48,15 @@ RUN pnpm install --frozen-lockfile --filter "@app/api..." --filter "@app/web..."
 ARG BUILD_ID
 RUN printf '%s' "${BUILD_ID}" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' && [ "${BUILD_ID}" != "dev" ] \
  || { echo "BUILD_ID（1〜64文字の英数字・._-、dev 以外）を --build-arg で渡してください" >&2; exit 1; }
+# リリースのビルド（REQUIRE_PINNED_BASE=true）では、12〜64文字で末尾が7〜40桁の16進（コミットのハッシュ。例：ci-<SHA>）に限る。
+# 短い・ありふれた値は、画面の JS の中の依存の版の文字列と偶然一致し、smoke が取り違えを見逃すため（RV6-032）。
+# infra/cdk/lib/config.ts の BUILD_ID_RE と同じ形式。手元の開発用のビルドは 1〜64文字のままでよい。
+ARG REQUIRE_PINNED_BASE=false
+RUN if [ "${REQUIRE_PINNED_BASE}" = "true" ]; then \
+      printf '%s' "${BUILD_ID}" | grep -Eq '^[A-Za-z0-9._-]{12,64}$' \
+      && printf '%s' "${BUILD_ID}" | grep -Eq '[0-9a-f]{7,40}$' \
+      || { echo "リリースのビルドの BUILD_ID は、12〜64文字で末尾が7〜40桁の16進（コミットのハッシュ。例：ci-<SHA>）にしてください" >&2; exit 1; }; \
+    fi
 RUN pnpm --filter @app/api build
 RUN VITE_BUILD_ID="${BUILD_ID}" pnpm --filter @app/web build
 # 本番の依存だけ（@fastify/static などバンドルされない外部依存を含む）

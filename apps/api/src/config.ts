@@ -107,7 +107,7 @@ const envSchema = z.object({
   /** 漏えいパスワードの照会（Pwned Passwords。ADR-003、Q-06）。発注者が不可とした場合は off。 */
   PWNED_PASSWORDS_ENABLED: booleanString.default(true),
   PWNED_PASSWORDS_URL: z.url().default('https://api.pwnedpasswords.com/range/'),
-  /** 同梱の一覧に足す「よく使われるパスワード」の一覧ファイル（1行1件。上位10万件など）。 */
+  /** 同梱の一覧（921件）に足す、任意の「よく使われるパスワード」の一覧ファイル（1行1件）。同梱はしない。基準は同梱の一覧と Pwned Passwords の照会（SEC-054 / RV7-019、ADR-003）。 */
   COMMON_PASSWORDS_FILE: z.string().min(1).optional(),
   /** 画面のビルド ID との突き合わせ用（GET /sync の buildId。ADR-006）。 */
   BUILD_ID: z.string().min(1).max(64).default('dev'),

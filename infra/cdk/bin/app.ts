@@ -24,7 +24,7 @@ if (target === 'stg' || target === 'prod') {
 } else if (target === 'org') {
   // 組織のスタックは、許可セットの資源の ARN を作るため prod・stg の設定も要る（値は同じコンテキスト）
   // 許可セットの文書に要るのは prefix・アカウント・リージョンだけ。それ以外の値は仮の値でよい（デプロイしない）。
-  const shared = { ...ctx, allowPlaceholders: 'true', buildId: 'org' };
+  const shared = { ...ctx, allowPlaceholders: 'true', buildId: 'org-0000000abc' };
   // 本番 DB の DbiResourceId（データ層のデプロイの後。DataStack の出力 DbResourceId）は prodDbResourceId で渡す（SEC-119）
   const prod = buildEnvConfig(
     'prod',

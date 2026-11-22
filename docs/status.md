@@ -167,3 +167,10 @@
 | 2026-11-21 | 【stg の準備】devops が RV6-028（動き続けの確認・画面と API の応答の確認をスクリプトに）・RV6-029（CI の image を x86_64／arm64 の行列に、stg の確認 (u)）・RV6-030 を完了。smoke-lib.mjs の不具合（ビルド ID の埋め込みがバッククォートで、stg の smoke が必ず失敗する）を発見し修正。amd64 で verify-image.sh 全合格。ARM64 は CI に委ねた。C: の空きが約 2.7GB で Docker エンジンが2回落ちた。PMO の再検証と code-reviewer の確認を依頼 | devops／PMO |
 | 2026-11-21 | 【stg の準備】コードの再レビュー（5回目）に合格（Critical 0・Major 0。新規 Minor 1：RV6-032 ビルド ID の形、Info 3：RV6-033〜035）。RV6-028・RV7-019 は閉じ、RV6-029 は CI の記録に持ち越し、RV6-030 は RV6-033 へ | code-reviewer／PMO |
 | 2026-11-21 | 【stg の準備】PMO の再検証に合格（format・lint・typecheck・build・check:csp、テスト infra 307（6省略）・shared 281・api 536・web 724、audit 0）。コミットの承認待ち。C: の空きが 1.1GB まで減少、Docker のディスクを F: へ移す手順を発注者に案内 | PMO |
+| 2026-11-21 | 発注者の承認を得てコミット 9ab96f8（stg の準備）。作業ログ 20261121-2158_9ab96f8.md を作成（次のコミットに含める） | PMO |
+| 2026-11-22 | 【stg の準備】devops に RV6-032（stg・本番のビルド ID の形の固定）・RV6-033〜035 を、backend に config.ts のコメントの修正を並列で依頼。C: の空きが 6GB 未満なら Docker の実行は見送るよう指示 | PMO |
+| 2026-11-22 | 【stg の準備】backend が config.ts:110 のコメントを直した（COMMON_PASSWORDS_FILE は任意の追加、同梱しない）。ほかに該当なし。lint・typecheck・prettier 合格 | backend／PMO |
+| 2026-11-22 | 発注者が Docker のディスクを F: に移した。C: の空きは 15.7GB に回復し、エンジンも稼働（29.9.3）。devops に Linux での試験と verify-image.sh の実行を指示 | 発注者／PMO |
+| 2026-11-22 | 【stg の準備】devops が RV6-032（stg・本番のビルド ID を 12〜64文字・末尾が小文字の16進に固定。CDK と Dockerfile）・RV6-033〜035 を完了。Windows の infra 試験 309件合格・7件省略、bookworm・alpine で 138/138、verify-image.sh 全件合格 | devops |
+| 2026-11-22 | 【レビュー】code-reviewer の第6回再レビューは合格（Critical・Major・Minor 0、Info 5件：RV6-036〜040）。RV6-032〜035 は閉じた。厳しい検査の実ビルドでの確認（RV6-040）は CI・stg に持ち越し。記録は PMO が保存 | code-reviewer／PMO |
+| 2026-11-22 | 【PMO の全体確認】format・lint・型・試験（infra 309（8件省略）・shared 281・api 536・web 724）・ビルド・CSP・audit（0件）すべて合格。発注者の承認を得てコミット | PMO |

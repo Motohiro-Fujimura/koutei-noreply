@@ -1,6 +1,10 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildEnvConfig,
+  BUILD_ID_RE,
   buildOrgConfig,
   ConfigError,
   contextFromEnv,
@@ -8,11 +12,11 @@ import {
   ssoRoleArnPattern,
 } from '../lib/config.js';
 
-const OK = { allowPlaceholders: 'true', buildId: 'build-1' };
+const OK = { allowPlaceholders: 'true', buildId: 'build-1-abcdef01234' };
 const REAL = {
   account: '123456789012',
-  appBuildId: '20261118-abc1234',
-  jobsBuildId: '20261118-abc1234',
+  appBuildId: '20261118-abcdef01234',
+  jobsBuildId: '20261118-abcdef01234',
   appImageDigest: `sha256:${'a'.repeat(64)}`,
   jobsImageDigest: `sha256:${'a'.repeat(64)}`,
   domainName: 'koutei.example.org',
@@ -26,9 +30,9 @@ const REAL = {
 
 describe('設定（config）', () => {
   it('仮の値は allowPlaceholders=true のときだけ使える（実際のデプロイでは実値が必須）', () => {
-    expect(() => buildEnvConfig('prod', { buildId: 'b1' })).toThrow(ConfigError);
+    expect(() => buildEnvConfig('prod', { buildId: 'b1-abcdef01234' })).toThrow(ConfigError);
     try {
-      buildEnvConfig('prod', { buildId: 'b1' });
+      buildEnvConfig('prod', { buildId: 'b1-abcdef01234' });
     } catch (e) {
       const problems = (e as ConfigError).problems.join(' ');
       for (const key of [
@@ -52,18 +56,58 @@ describe('設定（config）', () => {
     expect(() => buildEnvConfig('prod', { ...base, buildId: 'dev' })).toThrow(/dev/);
     expect(() => buildEnvConfig('prod', { ...base, buildId: 'a b' })).toThrow(/buildId/);
     expect(() => buildEnvConfig('prod', { ...base, buildId: 'x'.repeat(65) })).toThrow(/buildId/);
-    expect(buildEnvConfig('prod', { ...base, buildId: 'x'.repeat(64) }).appBuildId).toHaveLength(
-      64,
-    );
+    expect(
+      buildEnvConfig('prod', { ...base, buildId: 'x'.repeat(57) + 'abcdef0' }).appBuildId,
+    ).toHaveLength(64);
     // allowPlaceholders でも BUILD_ID の仮の値は作らない
     expect(() => buildEnvConfig('prod', { allowPlaceholders: 'true' })).toThrow(/BUILD_ID/);
   });
 
+  it('リリースのビルド ID の形式（RV6-032）：末尾が7〜40桁の16進で12〜64文字。短い・ありふれた値は stg・prod とも失敗する', () => {
+    const base = { allowPlaceholders: 'true' };
+    const sha40 = '0123456789abcdef0123456789abcdef01234567';
+    for (const env of ['stg', 'prod'] as const) {
+      for (const bad of [
+        '1',
+        '1.0.0',
+        'v2',
+        'release-1',
+        'abc1234',
+        'build-1234567G',
+        'ci-abc123',
+      ]) {
+        expect(() => buildEnvConfig(env, { ...base, buildId: bad }), `${env} ${bad}`).toThrow(
+          /buildId/,
+        );
+      }
+      for (const good of [
+        `ci-${sha40}`,
+        '20261118-abcdef01234',
+        'v1.2.3-0123abc',
+        sha40,
+        'abcdef0123456',
+      ]) {
+        expect(buildEnvConfig(env, { ...base, buildId: good }).appBuildId, good).toBe(good);
+      }
+    }
+    // 実際のデプロイ（allowPlaceholders でない）でも、app・ジョブとも同じ形式
+    expect(() => buildEnvConfig('prod', { ...REAL, appBuildId: 'v2' })).toThrow(/appBuildId/);
+    expect(() => buildEnvConfig('stg', { ...REAL, jobsBuildId: '1.0.0' })).toThrow(/jobsBuildId/);
+    // CI の値（ci-<コミットの SHA 40桁>）は満たす
+    expect(BUILD_ID_RE.test(`ci-${sha40}`)).toBe(true);
+  });
+
   it('環境変数 BUILD_ID でも渡せる（コンテキストが優先）', () => {
-    const cfg = buildEnvConfig('stg', { allowPlaceholders: 'true' }, { BUILD_ID: 'from-env' });
-    expect(cfg.appBuildId).toBe('from-env');
-    expect(cfg.jobsBuildId).toBe('from-env');
-    expect(contextFromEnv({ buildId: 'ctx' }, { BUILD_ID: 'env' })['buildId']).toBe('ctx');
+    const cfg = buildEnvConfig(
+      'stg',
+      { allowPlaceholders: 'true' },
+      { BUILD_ID: 'from-env-abcdef01234' },
+    );
+    expect(cfg.appBuildId).toBe('from-env-abcdef01234');
+    expect(cfg.jobsBuildId).toBe('from-env-abcdef01234');
+    expect(contextFromEnv({ buildId: 'ctx' }, { BUILD_ID: 'env-abcdef01234' })['buildId']).toBe(
+      'ctx',
+    );
   });
 
   it('イメージのダイジェストは sha256:＋64桁の16進数だけ（タグ・手書きの短い値は不可。SEC-038）', () => {
@@ -218,14 +262,14 @@ describe('設定の検査（RV6-007）', () => {
       'stg',
       { allowPlaceholders: 'true' },
       {
-        APP_BUILD_ID: 'a1',
-        JOBS_BUILD_ID: 'j1',
+        APP_BUILD_ID: 'a1-abcdef01234',
+        JOBS_BUILD_ID: 'j1-abcdef01234',
         APP_IMAGE_DIGEST: `sha256:${'1'.repeat(64)}`,
         JOBS_IMAGE_DIGEST: `sha256:${'2'.repeat(64)}`,
         GITHUB_REPOSITORY_ID: '7',
       },
     );
-    expect([cfg.appBuildId, cfg.jobsBuildId]).toEqual(['a1', 'j1']);
+    expect([cfg.appBuildId, cfg.jobsBuildId]).toEqual(['a1-abcdef01234', 'j1-abcdef01234']);
     expect(cfg.appImageDigest).toBe(`sha256:${'1'.repeat(64)}`);
     expect(cfg.jobsImageDigest).toBe(`sha256:${'2'.repeat(64)}`);
     expect(cfg.githubRepositoryId).toBe('7');
@@ -234,16 +278,55 @@ describe('設定の検査（RV6-007）', () => {
 
 describe('実際のデプロイでは4つの値を別々に渡す（RV6-019）', () => {
   it('共通の buildId・imageDigest は、allowPlaceholders でないときは使えない（黙って補わない）', () => {
-    expect(() => buildEnvConfig('prod', { ...REAL, buildId: 'common-1' })).toThrow(/buildId/);
+    expect(() => buildEnvConfig('prod', { ...REAL, buildId: 'common-1-abcdef01234' })).toThrow(
+      /buildId/,
+    );
     expect(() =>
       buildEnvConfig('stg', { ...REAL, imageDigest: `sha256:${'b'.repeat(64)}` }),
     ).toThrow(/imageDigest/);
     // 片方だけ共通の値で補う混在も止める
     const { jobsBuildId: _j, ...onlyApp } = REAL;
-    expect(() => buildEnvConfig('prod', { ...onlyApp, buildId: 'common-1' })).toThrow(/buildId/);
+    expect(() => buildEnvConfig('prod', { ...onlyApp, buildId: 'common-1-abcdef01234' })).toThrow(
+      /buildId/,
+    );
     expect(() => buildEnvConfig('prod', onlyApp)).toThrow(/jobsBuildId/);
     const { jobsImageDigest: _d, ...noJobsDigest } = REAL;
     expect(() => buildEnvConfig('prod', noJobsDigest)).toThrow(/jobsImageDigest/);
     expect(() => buildEnvConfig('prod', REAL)).not.toThrow();
+  });
+});
+
+describe('Dockerfile のリリースのビルド ID の検査は BUILD_ID_RE と同じ判定（RV6-032）', () => {
+  const dockerfile = readFileSync(
+    resolve(import.meta.dirname, '..', '..', '..', 'Dockerfile'),
+    'utf8',
+  );
+  const hasGrep = spawnSync('grep', ['-Eq', '^[a-f]{2,3}$'], { input: 'abc' }).status === 0;
+  it('Dockerfile に、12〜64文字と末尾の16進（7〜40桁）の検査がある', () => {
+    expect(dockerfile).toContain("grep -Eq '^[A-Za-z0-9._-]{12,64}$'");
+    expect(dockerfile).toContain("grep -Eq '[0-9a-f]{7,40}$'");
+  });
+  it.skipIf(!hasGrep)('同じ入力で、grep -E の2段の検査と BUILD_ID_RE の結果が一致する', () => {
+    const sha40 = '0123456789abcdef0123456789abcdef01234567';
+    const inputs = [
+      '1',
+      '1.0.0',
+      'v2',
+      'abc1234',
+      'release-1',
+      'ci-abc123',
+      'abcdef0123456',
+      `ci-${sha40}`,
+      '20261118-abcdef01234',
+      'x'.repeat(57) + 'abcdef0',
+      'x'.repeat(58) + 'abcdef0',
+      'ci-0123456G',
+    ];
+    const g = (pat: string, s: string) =>
+      spawnSync('grep', ['-Eq', pat], { input: s, encoding: 'utf8' }).status === 0;
+    for (const s of inputs) {
+      const viaGrep = g('^[A-Za-z0-9._-]{12,64}$', s) && g('[0-9a-f]{7,40}$', s);
+      expect(viaGrep, s).toBe(BUILD_ID_RE.test(s));
+    }
   });
 });

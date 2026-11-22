@@ -30,8 +30,8 @@ beforeAll(() => {
   prod = buildEnv('prod', {
     appImageDigest: A,
     jobsImageDigest: B,
-    appBuildId: 'app-build',
-    jobsBuildId: 'jobs-build',
+    appBuildId: 'app-build-abcdef01234',
+    jobsBuildId: 'jobs-build-abcdef01234',
   });
 });
 
@@ -48,16 +48,16 @@ describe('app 用とジョブ用のダイジェスト・buildId の分割（RV6-
           e.Value,
         ]),
       );
-    expect(env('app')['BUILD_ID']).toBe('app-build');
-    expect(env('smoke')['BUILD_ID']).toBe('jobs-build');
+    expect(env('app')['BUILD_ID']).toBe('app-build-abcdef01234');
+    expect(env('smoke')['BUILD_ID']).toBe('jobs-build-abcdef01234');
   });
 
   it('ジョブ用だけを変えても、app のタスク定義（とサービス）は変わらない（段1：migrate・smoke だけ新しい版）', () => {
     const next = buildEnv('prod', {
       appImageDigest: A,
       jobsImageDigest: C, // ジョブ用だけ新しい版
-      appBuildId: 'app-build',
-      jobsBuildId: 'jobs-build-2',
+      appBuildId: 'app-build-abcdef01234',
+      jobsBuildId: 'jobs-build-2-abcdef01234',
     });
     const before = taskDefsByFamily(prod);
     const after = taskDefsByFamily(next);
@@ -73,8 +73,8 @@ describe('app 用とジョブ用のダイジェスト・buildId の分割（RV6-
     const next = buildEnv('prod', {
       appImageDigest: C,
       jobsImageDigest: B,
-      appBuildId: 'app-build-2',
-      jobsBuildId: 'jobs-build',
+      appBuildId: 'app-build-2-abcdef01234',
+      jobsBuildId: 'jobs-build-abcdef01234',
     });
     const before = taskDefsByFamily(prod);
     const after = taskDefsByFamily(next);
@@ -87,9 +87,9 @@ describe('app 用とジョブ用のダイジェスト・buildId の分割（RV6-
   });
 
   it('共通の buildId・imageDigest だけを渡せば、app・ジョブの両方に使う（最初のデプロイ・synth 用）', () => {
-    const b = buildEnv('stg', { buildId: 'one', imageDigest: A });
-    expect(b.cfg.appBuildId).toBe('one');
-    expect(b.cfg.jobsBuildId).toBe('one');
+    const b = buildEnv('stg', { buildId: 'one-abcdef01234', imageDigest: A });
+    expect(b.cfg.appBuildId).toBe('one-abcdef01234');
+    expect(b.cfg.jobsBuildId).toBe('one-abcdef01234');
     expect(b.cfg.appImageDigest).toBe(A);
     expect(b.cfg.jobsImageDigest).toBe(A);
   });

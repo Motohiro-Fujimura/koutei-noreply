@@ -9,8 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "tsc --noEmit",
-    "synth:stg": "cdk synth -c env=stg -c allowPlaceholders=true -c buildId=synth-only -q",
-    "synth:prod": "cdk synth -c env=prod -c allowPlaceholders=true -c buildId=synth-only -q",
+    "synth:stg": "cdk synth -c env=stg -c allowPlaceholders=true -c buildId=synth-0000000 -q",
+    "synth:prod": "cdk synth -c env=prod -c allowPlaceholders=true -c buildId=synth-0000000 -q",
     "synth:org": "cdk synth -c env=org -c allowPlaceholders=true -q",
     "synth": "pnpm run synth:stg && pnpm run synth:prod && pnpm run synth:org"
   },

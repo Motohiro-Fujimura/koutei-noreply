@@ -49,7 +49,11 @@ beforeAll(() => {
   // 呼び出しと、受け取った環境変数の名前（値は記録しない。RV6-030）を記録する
   const stub =
     '#!/bin/sh\nprintf \'%s\\n\' "$(basename "$0") $*" >> "$(dirname "$0")/__UP__/calls.log"\n' +
-    'env | while IFS= read -r l; do case $l in *=*) printf \'%s\\n\' "${l%%=*}" ;; esac; done >> "$(dirname "$0")/__UP__/envs.log"\n';
+    // Linux では /proc/<pid>/environ を読む（env・シェル経由だと dash が識別子でない名前を落とすため、記録が確かでない。RV6-034）。
+    // /proc がない（Windows の Git Bash など）ときだけ env にする
+    'if [ -r "/proc/$$/environ" ]; then tr \'\\0\' \'\\n\' < "/proc/$$/environ" | cut -d= -f1; ' +
+    'else env | while IFS= read -r l; do case $l in *=*) printf \'%s\\n\' "${l%%=*}" ;; esac; done; fi ' +
+    '>> "$(dirname "$0")/__UP__/envs.log"\n';
   for (const name of ['node', 'sleep', 'pg_dump', 'aws']) {
     const p = join(root, 'stubs', name);
     writeFileSync(p, stub.replaceAll('__UP__', '..'));
@@ -66,7 +70,7 @@ beforeAll(() => {
       ),
     );
   }
-  writeFileSync(join(root, 'build-id'), 'b-1'); // イメージのビルド時に書くファイル（RV6-018）
+  writeFileSync(join(root, 'build-id'), 'b-1-abcdef01234'); // イメージのビルド時に書くファイル（RV6-018）
   // lib.sh は PATH を固定する（RV6-023）。試験では、偽のコマンドの置き場所を先頭に足した複製にする
   const posixStubs = join(root, 'stubs')
     .replace(/\\/g, '/')
@@ -117,7 +121,7 @@ const ENV = {
   smoke: {
     NODE_ENV: 'production',
     SMOKE_BASE_URL: 'https://koutei.example.invalid:8443',
-    BUILD_ID: 'b-1',
+    BUILD_ID: 'b-1-abcdef01234',
   },
   purge: { NODE_ENV: 'production', DATABASE_URL: DB, LOG_LEVEL: 'info' },
   backup: {
@@ -129,7 +133,7 @@ const ENV = {
   app: {
     NODE_ENV: 'production',
     PORT: '3000',
-    BUILD_ID: 'b-1',
+    BUILD_ID: 'b-1-abcdef01234',
     WEB_DIST_DIR: '/app/web',
     DATABASE_URL: DB,
     LOGIN_KEY_HMAC_KEY: 'x',
@@ -464,7 +468,10 @@ describe.skipIf(!hasSh)(
         Secrets?: Array<{ Name: string }>;
       }>;
     }
-    const built = buildEnv('prod', { appBuildId: 'b-1', jobsBuildId: 'b-1' });
+    const built = buildEnv('prod', {
+      appBuildId: 'b-1-abcdef01234',
+      jobsBuildId: 'b-1-abcdef01234',
+    });
     const defs = Object.values(built.t.app.findResources('AWS::ECS::TaskDefinition')).map(
       (r) => r['Properties'] as Def,
     );
@@ -622,3 +629,23 @@ describe.skipIf(!hasSh)('docker/ のシェルスクリプトの構文（sh -n）
     expect(spawnSync('sh', [toPosix(join(REPO, 'docker', 'verify-image.sh'))]).status).toBe(2);
   });
 });
+
+describe.skipIf(!hasSh || !existsSync('/proc/self/environ'))(
+  '偽のコマンドの環境変数の記録（RV6-034）',
+  () => {
+    it('識別子でない名前（a-b）の環境変数も記録できる（記録が確かでないと「渡っていない」の検査が空振りする）', () => {
+      writeFileSync(join(root, 'calls.log'), '');
+      writeFileSync(join(root, 'envs.log'), '');
+      // dash を経由せず、env -i で識別子でない名前の変数を持つ環境を明示して、偽のコマンドを直接起動する
+      const r = spawnSync(
+        'env',
+        ['-i', 'a-b=1', 'PATH=/usr/local/bin:/usr/bin:/bin', join(root, 'stubs', 'node')],
+        { env: {}, encoding: 'utf8' },
+      );
+      expect(r.status).toBe(0);
+      const names = envNames().split('\n');
+      expect(names).toContain('a-b');
+      expect(names).toContain('PATH');
+    });
+  },
+);

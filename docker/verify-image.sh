@@ -171,7 +171,11 @@ process.exit(problems.length === 0 ? 0 : 1);
 '
 app_http_checks() { # 使い方：app_http_checks <コンテナ>
   csp=$(expected_csp)
-  if [ -z "$csp" ]; then ng "app の HTTP：期待する CSP を packages/shared/src/constants.ts から読めない"; return; fi
+  # 読めない・形が変わった（空、default-src で始まらない）のは、CSP の不一致とは別の失敗として知らせる（RV6-034）
+  case "$csp" in
+    default-src*) ;;
+    *) ng "app の HTTP：期待する CSP の値を packages/shared/src/constants.ts から読めない（ファイルの形式が変わった可能性。読めた値：'$csp'）。CSP の不一致ではない。expected_csp の sed を見直す"; return ;;
+  esac
   if out=$(docker exec -e "EXPECT_BUILD_ID=$build_id" -e "EXPECT_CSP=$csp" "$1" node --input-type=module -e "$APP_CHECK" 2>&1); then
     ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401"
   else

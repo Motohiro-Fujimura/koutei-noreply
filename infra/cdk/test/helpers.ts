@@ -14,7 +14,7 @@ import {
 } from '../lib/environment.js';
 
 /** synth・試験専用の仮の値（実在しない。AWS には接続しない）。 */
-export const TEST_CTX: Ctx = { allowPlaceholders: 'true', buildId: 'test-build-1' };
+export const TEST_CTX: Ctx = { allowPlaceholders: 'true', buildId: 'test-build-1-abcdef01234' };
 
 export interface Built {
   cfg: EnvConfig;

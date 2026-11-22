@@ -5,7 +5,7 @@ import { buildEnv, iamPolicyStatements, statementsOfRole, type Built } from './h
 let prod: Built;
 let stg: Built;
 beforeAll(() => {
-  prod = buildEnv('prod', { buildId: '20261118-abc1234' });
+  prod = buildEnv('prod', { buildId: '20261118-abcdef01234' });
   stg = buildEnv('stg');
 });
 
@@ -54,13 +54,15 @@ describe('ECS サービス・タスク定義', () => {
   });
 
   it('最初のデプロイ（イメージとシークレットの登録前）・stg の停止中は、タスク数を 0 にできる。タスク数不足のアラームは作らない', () => {
-    const zero = buildEnv('prod', { buildId: 'b1', desiredCount: '0' });
+    const zero = buildEnv('prod', { buildId: 'b1-abcdef01234', desiredCount: '0' });
     zero.t.app.hasResourceProperties('AWS::ECS::Service', { DesiredCount: 0 });
     const names = Object.values(zero.t.monitoring.findResources('AWS::CloudWatch::Alarm')).map(
       (a) => (a['Properties'] as { AlarmName: string }).AlarmName,
     );
     expect(names).not.toContain('koutei-prod-ecs-tasks-short');
-    expect(() => buildEnv('prod', { buildId: 'b1', desiredCount: '5' })).toThrow(/desiredCount/);
+    expect(() => buildEnv('prod', { buildId: 'b1-abcdef01234', desiredCount: '5' })).toThrow(
+      /desiredCount/,
+    );
   });
 
   it('ブルー/グリーンのテスト用リスナーのルールと、切り替え用の2つ目のターゲットグループが設定されている', () => {
@@ -99,7 +101,7 @@ describe('ECS サービス・タスク定義', () => {
   it('BUILD_ID を app（と smoke）のタスク定義に設定する（ADR-006・API 編 2.4）。秘密ではないので環境変数', () => {
     const app = taskDefs(prod)['app']?.ContainerDefinitions[0];
     const env = Object.fromEntries((app?.Environment ?? []).map((e) => [e.Name, e.Value]));
-    expect(env['BUILD_ID']).toBe('20261118-abc1234');
+    expect(env['BUILD_ID']).toBe('20261118-abcdef01234');
     expect(Object.keys(env)).not.toContain('ENROLL_CODE_HMAC_KEY');
     expect(env['NODE_ENV']).toBe('production');
     // 本番の起動検査（config.ts）が求める明示の設定
@@ -200,14 +202,17 @@ describe('ECS サービス・タスク定義', () => {
   });
 
   it('smoke：独自ドメインの 8443 へ。期待するビルド ID は jobsBuildId（RV7-010）', () => {
-    const b = buildEnv('prod', { appBuildId: 'app-1', jobsBuildId: 'jobs-2' });
+    const b = buildEnv('prod', {
+      appBuildId: 'app-1-abcdef01234',
+      jobsBuildId: 'jobs-2-abcdef01234',
+    });
     const env = (f: string) =>
       Object.fromEntries(
         (taskDefs(b)[f]?.ContainerDefinitions[0]?.Environment ?? []).map((e) => [e.Name, e.Value]),
       );
     expect(env('smoke')['SMOKE_BASE_URL']).toBe('https://koutei.example.invalid:8443');
-    expect(env('smoke')['BUILD_ID']).toBe('jobs-2');
-    expect(env('app')['BUILD_ID']).toBe('app-1');
+    expect(env('smoke')['BUILD_ID']).toBe('jobs-2-abcdef01234');
+    expect(env('app')['BUILD_ID']).toBe('app-1-abcdef01234');
   });
 
   it('スケジューラーの起動失敗の送り先（DLQ）：3つのスケジュールすべてに設定。ロールは DLQ への送信だけを追加で持つ（RV6-003）', () => {
@@ -407,7 +412,7 @@ describe('ALB（入口）', () => {
 
   it('SEC-034（判断待ち）：WAF は既定でオフ。オンにするとマネージドルールとログインの回数制限が付く', () => {
     prod.t.app.resourceCountIs('AWS::WAFv2::WebACL', 0);
-    const on = buildEnv('prod', { buildId: 'b1', wafEnabled: 'true' });
+    const on = buildEnv('prod', { buildId: 'b1-abcdef01234', wafEnabled: 'true' });
     on.t.app.hasResourceProperties('AWS::WAFv2::WebACL', {
       Rules: Match.arrayWith([Match.objectLike({ Name: 'LoginRateLimit' })]),
     });
@@ -417,7 +422,7 @@ describe('ALB（入口）', () => {
   it('ホストゾーンを渡したときだけ Route 53 の A レコード（別名）を作る', () => {
     prod.t.app.resourceCountIs('AWS::Route53::RecordSet', 0);
     const withZone = buildEnv('prod', {
-      buildId: 'b1',
+      buildId: 'b1-abcdef01234',
       hostedZoneId: 'Z0000000EXAMPLE',
       hostedZoneName: 'example.invalid',
     });
