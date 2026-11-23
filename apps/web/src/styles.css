@@ -204,6 +204,22 @@ body {
   }
 }
 
+/* 画面の最下部の小さなリンク（第三者のライセンス表記）。スマートフォンでは固定の下部タブに隠れないよう余白を足す */
+.app-footer {
+  padding: var(--sp-2) var(--page-gutter) var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--c-ink-dim);
+}
+.app-footer a {
+  color: var(--c-ink-dim);
+  text-decoration: underline;
+}
+@media (max-width: 767px) {
+  .app-footer {
+    padding-bottom: calc(var(--h-tabbar) + var(--sp-2));
+  }
+}
+
 .tabbar {
   position: fixed;
   left: 0;

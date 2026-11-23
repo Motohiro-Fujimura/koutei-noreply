@@ -12,12 +12,16 @@
 #
 # ビルド（ARM64 の Fargate 用。ビルド ID は必須で、画面と API に同じ値を渡す。外部への push はここでは行わない）：
 #   docker build --platform linux/arm64 --build-arg BUILD_ID=<値> -t koutei:<値> .
-# **リリースのビルド**は、基底イメージをダイジェストで固定して渡し、固定していなければ止める（SEC-127）：
-#   --build-arg NODE_IMAGE=node:24-alpine3.22@sha256:<…> --build-arg REQUIRE_PINNED_BASE=true
+# 基底イメージは、下の ARG NODE_IMAGE の既定値（タグ＋ダイジェスト）が**唯一の正本**（SEC-143）。CI のリリースのビルドは、
+# この行から値を読む（.github/workflows/ci.yml）。上げるときはこの1行だけを直す（手順は docs/09_release/環境構成.md）。
+# **リリースのビルド**は、REQUIRE_PINNED_BASE=true を渡し、基底イメージがダイジェストで固定されていなければ止める（SEC-127）：
+#   --build-arg REQUIRE_PINNED_BASE=true
+# （NODE_IMAGE を上書きする場合も @sha256: が要る。手元の開発で別の版を試すときは、タグだけの値を渡してよい）
 # RDS の CA の束は、取得元の SHA-256 を --build-arg RDS_CA_SHA256=<値> で渡すと照合する（未指定は指紋を表示するだけ）。
 # apk の更新（`apk upgrade`）は、基底イメージを固定しても、ビルドの時点の最新の修正を取り込む（再現性より修正の取り込みを優先。RV6-022）。
 
-ARG NODE_IMAGE=node:24-alpine3.22
+# ダイジェストは、amd64 と arm64 を含むマルチアーキテクチャの index のもの（確認方法は docs/09_release/環境構成.md）
+ARG NODE_IMAGE=node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a
 
 # ---- RDS の CA の束 ----
 FROM ${NODE_IMAGE} AS rds-ca
@@ -44,18 +48,18 @@ RUN corepack enable
 WORKDIR /src
 COPY . .
 RUN pnpm install --frozen-lockfile --filter "@app/api..." --filter "@app/web..."
-# ビルド ID：画面（VITE_BUILD_ID）と API（実行時の BUILD_ID）で同じ値にする。未指定・dev・不正な文字は止める。
+# ビルド ID：画面（VITE_BUILD_ID）と API（実行時の BUILD_ID）で同じ値にする。未指定・dev・不正な文字（改行を含む）は止める。
+# 検査は docker/check-build-id.sh に1つにまとめている（ここ・リリースのビルド・実行用の3か所が共通。RV6-038）。
 ARG BUILD_ID
-RUN printf '%s' "${BUILD_ID}" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' && [ "${BUILD_ID}" != "dev" ] \
+RUN sh docker/check-build-id.sh "${BUILD_ID}" \
  || { echo "BUILD_ID（1〜64文字の英数字・._-、dev 以外）を --build-arg で渡してください" >&2; exit 1; }
-# リリースのビルド（REQUIRE_PINNED_BASE=true）では、12〜64文字で末尾が7〜40桁の16進（コミットのハッシュ。例：ci-<SHA>）に限る。
+# リリースのビルド（REQUIRE_PINNED_BASE=true）では、12〜64文字で末尾が7桁以上の小文字の16進（コミットのハッシュ。例：ci-<SHA>）に限る。
 # 短い・ありふれた値は、画面の JS の中の依存の版の文字列と偶然一致し、smoke が取り違えを見逃すため（RV6-032）。
 # infra/cdk/lib/config.ts の BUILD_ID_RE と同じ形式。手元の開発用のビルドは 1〜64文字のままでよい。
 ARG REQUIRE_PINNED_BASE=false
 RUN if [ "${REQUIRE_PINNED_BASE}" = "true" ]; then \
-      printf '%s' "${BUILD_ID}" | grep -Eq '^[A-Za-z0-9._-]{12,64}$' \
-      && printf '%s' "${BUILD_ID}" | grep -Eq '[0-9a-f]{7,40}$' \
-      || { echo "リリースのビルドの BUILD_ID は、12〜64文字で末尾が7〜40桁の16進（コミットのハッシュ。例：ci-<SHA>）にしてください" >&2; exit 1; }; \
+      sh docker/check-build-id.sh "${BUILD_ID}" release \
+      || { echo "リリースのビルドの BUILD_ID は、12〜64文字で末尾が7桁以上の小文字の16進（コミットのハッシュ。例：ci-<SHA>）にしてください" >&2; exit 1; }; \
     fi
 RUN pnpm --filter @app/api build
 RUN VITE_BUILD_ID="${BUILD_ID}" pnpm --filter @app/web build
@@ -98,7 +102,9 @@ COPY docker/bin ./bin
 COPY --from=rds-ca /rds-ca.pem /etc/ssl/certs/rds-global-bundle.pem
 # 画面に埋め込んだビルド ID。app-entrypoint が、タスク定義の BUILD_ID と同じかを起動時に確かめる（RV6-018）
 ARG BUILD_ID
-RUN printf '%s' "${BUILD_ID}" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' && printf '%s' "${BUILD_ID}" > /app/build-id
+# 検査のスクリプトは bind マウントで使い、実行用のイメージの層に残さない（SEC-144。syntax 1.7 以上が必要）
+RUN --mount=type=bind,source=docker/check-build-id.sh,target=/tmp/check-build-id.sh \
+    sh /tmp/check-build-id.sh "${BUILD_ID}" && printf '%s' "${BUILD_ID}" > /app/build-id
 # prisma（migrate）用：OS の CA の束に RDS の CA を足した束
 RUN cat /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/rds-global-bundle.pem > /etc/ssl/certs/ca-bundle-with-rds.pem \
  && chmod 0644 /etc/ssl/certs/rds-global-bundle.pem /etc/ssl/certs/ca-bundle-with-rds.pem /app/build-id \

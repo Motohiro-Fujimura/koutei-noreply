@@ -17,6 +17,9 @@
     "vite.config.ts",
     "build-id.ts",
     "build-id.test.ts",
+    "third-party-notices.ts",
+    "third-party-notices.test.ts",
+    "third-party-notices.build.test.ts",
     "vite.perf.config.ts",
     "vitest.setup.ts"
   ]

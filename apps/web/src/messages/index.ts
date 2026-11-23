@@ -48,6 +48,11 @@ export const messages = {
     tabGantt: 'ガント',
     tabMore: 'その他',
   },
+  footer: {
+    label: 'このシステムについて',
+    licenses: '第三者のライセンス表記',
+    licensesNote: '（新しいタブで開きます）',
+  },
   user: {
     menu: '利用者メニュー',
     changePassword: 'パスワードを変更',

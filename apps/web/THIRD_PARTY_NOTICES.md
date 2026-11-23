@@ -1,10 +1,14 @@
-# Third-party notices (apps/web)
+# Third-party notices
 
-This file lists third-party material that is copied or adapted into the source of `apps/web` (not packages installed through the package manager; those are covered by the lockfile and the release's dependency license report).
+This file is the hand-written part of the third-party notices of the product.
+
+- The web app ships a complete list as `third-party-notices.txt` (reachable from the "Third-party licenses" link at the bottom of every screen). It is generated when the web app is built: this text comes first, unchanged, and then follows an entry (name, version, license, full license text and NOTICE text) for every third-party package that is bundled into the web app, including transitive ones. Where a package offers a choice of licenses (for example "MIT OR CC0-1.0"), the license that is relied on is noted as "Elected".
+- A package whose license cannot be determined, or that is not under one of the accepted open-source licenses (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, CC0-1.0, Unlicense, BlueOak-1.0.0), is not shipped.
+- Below: material that is copied or adapted into the web app, statements that cannot be generated (for example "Not included"), and packages used outside the web bundle. The package sections below overlap with the generated list on purpose.
 
 ## QR Code generator library (Project Nayuki)
 
-- Used in: `apps/web/src/lib/qr.ts` (derived work: rewritten in TypeScript, limited to byte mode, error correction L/M and versions 1-20, with a simplified mask selection)
+- Used in: the QR code feature of the web app (derived work: rewritten in TypeScript, limited to byte mode, error correction L/M and versions 1-20, with a simplified mask selection)
 - Original: https://www.nayuki.io/page/qr-code-generator-library
 - License: MIT License
 
@@ -29,7 +33,7 @@ subject to the following conditions:
   Software.
 ```
 
-Decision: on 2026-11-15 the client decided to keep this code and ship it with this notice (code review RV1-002, option 1). This notice and the header in `qr.ts` must ship with the product (include this file in the release's third-party license list).
+This notice ships with the product.
 
 ## Packages installed through the package manager (shipped)
 
@@ -37,7 +41,7 @@ The items below are installed from the registry, not copied into the source. The
 
 ### fractional-indexing 4.0.0 (CC0-1.0)
 
-Used by: `apps/api` (a dependency of the API, listed here because this file is the product's third-party list). Original: https://github.com/rocicorp/fractional-indexing
+Used by: the server of the product (listed here because this file is the product's third-party list). Original: https://github.com/rocicorp/fractional-indexing
 
 ```
 Creative Commons Legal Code
@@ -240,7 +244,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### SVAR React Gantt 2.8.2 (MIT) and its @svar-ui/* dependencies
 
-Used by: `apps/web/src/features/gantt` (SCR-08, ADR-008; pinned to 2.8.2). Original: https://svar.dev/react/gantt/ . The package pulls in the `@svar-ui/*` family (MIT, same vendor) and date-fns (MIT). The `@svar-ui/*` packages in `pnpm-lock.yaml` are 25 package names in 32 versions (for example `lib-dom` in 4 versions, `lib-state` in 3, `lib-data-provider` and `lib-react` in 2 each); all are MIT and carry the same XB Software license text below. The component is bundled into the web app; its default external icon font (cdn.svar.dev) is disabled with `fonts={false}` and no font is requested from outside (design 16-7).
+Used by: the Gantt chart screen of the web app. Original: https://svar.dev/react/gantt/ . The package pulls in the `@svar-ui/*` family (MIT, same vendor) and date-fns (MIT). All `@svar-ui/*` packages are MIT and, where they do not ship a license file of their own, carry the same XB Software license text below. The component is bundled into the web app.
 
 ```
 MIT License
@@ -257,7 +261,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 ### date-fns 3.6.0 (MIT)
 
-Used by: a dependency of SVAR React Gantt (`@svar-ui/gantt-store` and `@svar-ui/react-gantt`; resolved to a single version, 3.6.0, in `pnpm-lock.yaml`). It is not a direct dependency of `apps/web`. It is bundled into the web app together with the Gantt component. Original: https://date-fns.org/ . The license text below is the `LICENSE.md` of the installed package.
+Used by: a dependency of SVAR React Gantt. It is bundled into the web app together with the Gantt component. Original: https://date-fns.org/ . The license text below is the `LICENSE.md` of the installed package.
 
 ```
 MIT License
@@ -285,10 +289,8 @@ SOFTWARE.
 
 ## Not included: external password lists
 
-The product does not bundle or credit any external "common passwords" list (for example SecLists). The list used by `apps/api/src/auth/common-passwords.ts` is built into the application: 921 entries generated in the source from common words combined with common suffixes, plus keyboard patterns. It was written by the project, has no external origin, and needs no notice. Leaked passwords are additionally rejected by querying the Pwned Passwords range API (a service call at run time; no data set is distributed).
-
-Decision: on 2026-11-21 the client decided to use only this built-in list plus the Pwned Passwords lookup (ADR-003, basic design chapter 9, SEC-054). The earlier plan to bundle a SecLists top-100k list is dropped. If an external list is ever added (for example through `COMMON_PASSWORDS_FILE` or by bundling), its source and license must be added to this file first.
+The product does not include any external list of common passwords. The checks on weak passwords use only material written for the product itself, so no notice is needed for them.
 
 ## Test-only dependency (not shipped)
 
-- `jsqr` (devDependency, used by `src/lib/qr.roundtrip.test.ts` to decode generated QR codes): Apache-2.0 License. It is not part of the production bundle.
+- `jsqr` (a development-time test tool that decodes generated QR codes): Apache-2.0 License. It is not part of the production bundle.

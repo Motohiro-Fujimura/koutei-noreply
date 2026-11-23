@@ -47,3 +47,6 @@ apps/api/src/generated/
 
 # 計測用のビルドの出力（apps/web の pnpm perf:gantt）
 .perf-dist/
+
+# tsx などが、一時フォルダの環境変数（TEMP・TMP・SystemRoot）が無い環境で、カレントの下に作る "undefined/temp/…"（SEC-147）
+**/undefined/

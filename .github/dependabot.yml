@@ -13,3 +13,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # 基底イメージ（Dockerfile の ARG NODE_IMAGE のダイジェスト。SEC-143）。更新の提案が出ない場合は docs/09_release/環境構成.md の手順で手で上げる
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

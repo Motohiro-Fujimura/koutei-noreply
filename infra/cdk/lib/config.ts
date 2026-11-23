@@ -216,9 +216,9 @@ export function contextFromEnv(ctx: Ctx, env: NodeJS.ProcessEnv): Ctx {
   return { ...fromEnv, ...ctx };
 }
 
-// リリースのビルド ID（stg・prod。RV6-032）：12〜64文字の英数字・._- で、末尾が 7〜40桁の16進（コミットのハッシュ）。
+// リリースのビルド ID（stg・prod。RV6-032）：12〜64文字の英数字・._- で、末尾が7桁以上の小文字の16進（コミットのハッシュ）。
 // 短い・ありふれた値（1・1.0.0・v2）は、画面の JS の中の依存の版の文字列と偶然一致し、取り違えた版が smoke を通りうる。
-export const BUILD_ID_RE = /^(?=[A-Za-z0-9._-]{12,64}$)[A-Za-z0-9._-]*[0-9a-f]{7,40}$/;
+export const BUILD_ID_RE = /^(?=[A-Za-z0-9._-]{12,64}$)[A-Za-z0-9._-]*[0-9a-f]{7}$/;
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const ACCOUNT_RE = /^\d{12}$/;
 const WORKFLOW_REF_RE =
@@ -278,7 +278,7 @@ export function buildEnvConfig(
       problems.push(`${key}（dev は使えません。イメージごとに異なる値）`);
     } else if (!BUILD_ID_RE.test(v)) {
       problems.push(
-        `${key}（または buildId／BUILD_ID：12〜64文字の英数字・._-で、末尾が7〜40桁の16進（コミットのハッシュ）。必須）`,
+        `${key}（または buildId／BUILD_ID：12〜64文字の英数字・._-で、末尾が7桁以上の小文字の16進（コミットのハッシュ）。必須）`,
       );
     }
     return v;

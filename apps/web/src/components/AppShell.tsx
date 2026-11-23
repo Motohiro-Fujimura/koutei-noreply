@@ -14,6 +14,9 @@ import type { Session } from '../shared';
 
 const m = messages.nav;
 
+/** ビルドで生成する第三者ライセンスの一覧（dist/third-party-notices.txt。third-party-notices.ts） */
+export const NOTICES_URL = `${import.meta.env.BASE_URL}third-party-notices.txt`;
+
 /** 管理メニュー（管理者のみ。PC のみ。設計 5.1） */
 export const ADMIN_LINKS = [
   { to: '/admin/csv-import', label: m.csvImport },
@@ -279,6 +282,13 @@ export function AppShell({
       <main id="main" className="app-main">
         {children}
       </main>
+      <footer className="app-footer" aria-label={messages.footer.label}>
+        {/* 静的なテキスト（ビルドで生成。実装メモ 5.12）。画面の外なので通常のリンクで新しいタブに開く */}
+        <a href={NOTICES_URL} target="_blank" rel="noopener noreferrer">
+          {messages.footer.licenses}
+          <span className="visually-hidden">{messages.footer.licensesNote}</span>
+        </a>
+      </footer>
       {!minimal && phone ? <PhoneTabBar /> : null}
     </>
   );

@@ -49,7 +49,7 @@ beforeAll(() => {
   // 呼び出しと、受け取った環境変数の名前（値は記録しない。RV6-030）を記録する
   const stub =
     '#!/bin/sh\nprintf \'%s\\n\' "$(basename "$0") $*" >> "$(dirname "$0")/__UP__/calls.log"\n' +
-    // Linux では /proc/<pid>/environ を読む（env・シェル経由だと dash が識別子でない名前を落とすため、記録が確かでない。RV6-034）。
+    // Linux では /proc/<pid>/environ を読む（env・シェル経由だと dash が識別子でない名前を落とすため、記録が確かでない。RV6-033）。
     // /proc がない（Windows の Git Bash など）ときだけ env にする
     'if [ -r "/proc/$$/environ" ]; then tr \'\\0\' \'\\n\' < "/proc/$$/environ" | cut -d= -f1; ' +
     'else env | while IFS= read -r l; do case $l in *=*) printf \'%s\\n\' "${l%%=*}" ;; esac; done; fi ' +
@@ -631,7 +631,7 @@ describe.skipIf(!hasSh)('docker/ のシェルスクリプトの構文（sh -n）
 });
 
 describe.skipIf(!hasSh || !existsSync('/proc/self/environ'))(
-  '偽のコマンドの環境変数の記録（RV6-034）',
+  '偽のコマンドの環境変数の記録（RV6-033）',
   () => {
     it('識別子でない名前（a-b）の環境変数も記録できる（記録が確かでないと「渡っていない」の検査が空振りする）', () => {
       writeFileSync(join(root, 'calls.log'), '');

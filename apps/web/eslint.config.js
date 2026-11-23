@@ -8,8 +8,8 @@ import { createConfig } from '../../eslint.config.base.js';
 const SVAR_THEMES = 'Willow|WillowDark|Material';
 
 export default [
-  // 計測用の Node のスクリプト（scripts/）は型検査の対象外（tsconfig に含めない）
-  { ignores: ['scripts/**', '.perf-dist/**'] },
+  // 計測用の Node のスクリプト（scripts/）と、試験用の仮のソース（test-fixtures/）は型検査の対象外（tsconfig に含めない）
+  { ignores: ['scripts/**', '.perf-dist/**', 'test-fixtures/**'] },
   ...createConfig(import.meta.dirname),
   {
     files: ['**/*.{ts,tsx}'],

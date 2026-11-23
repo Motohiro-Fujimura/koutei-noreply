@@ -1,7 +1,9 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
 import { buildIdMetaPlugin, resolveBuildId } from './build-id.js';
+import { thirdPartyNoticesPlugin } from './third-party-notices.js';
 
 // API の開発用ポートは設計に明記がないため 3000 とする（実装メモ 5章に記録）。
 const apiTarget = process.env['API_PROXY_TARGET'] ?? 'http://127.0.0.1:3000';
@@ -10,7 +12,14 @@ const apiTarget = process.env['API_PROXY_TARGET'] ?? 'http://127.0.0.1:3000';
 const buildId = resolveBuildId(process.env['VITE_BUILD_ID']);
 
 export default defineConfig({
-  plugins: [react(), buildIdMetaPlugin(buildId)],
+  plugins: [
+    react(),
+    buildIdMetaPlugin(buildId),
+    // 第三者ライセンスの一覧を dist/third-party-notices.txt に出し、許可リスト外のライセンスがあればビルドを止める（実装メモ 5.12）
+    thirdPartyNoticesPlugin({
+      headerFile: fileURLToPath(new URL('./THIRD_PARTY_NOTICES.md', import.meta.url)),
+    }),
+  ],
   define: { __BUILD_ID__: JSON.stringify(buildId) },
   server: {
     port: 5173,

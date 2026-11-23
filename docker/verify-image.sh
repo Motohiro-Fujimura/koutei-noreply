@@ -166,6 +166,21 @@ try {
 } catch { problems.push("/healthz に接続できない"); }
 try { problems.push(...L.checkSyncRequiresAuth(await get("/api/v1/sync?since=0"))); }
 catch { problems.push("/api/v1/sync に接続できない"); }
+// 第三者ライセンスの一覧（画面のビルドが dist に出す。SEC-146）：200・text/plain; charset=utf-8・nosniff・no-cache・CSP
+try {
+  const t = await get("/third-party-notices.txt");
+  if (t.status !== 200) problems.push("/third-party-notices.txt の応答が " + t.status);
+  else {
+    if (t.headers["content-type"] !== "text/plain; charset=utf-8")
+      problems.push("/third-party-notices.txt の content-type が text/plain; charset=utf-8 でない：" + t.headers["content-type"]);
+    if (t.headers["x-content-type-options"] !== "nosniff")
+      problems.push("/third-party-notices.txt に x-content-type-options: nosniff がない：" + t.headers["x-content-type-options"]);
+    if (!/no-cache/i.test(t.headers["cache-control"] ?? ""))
+      problems.push("/third-party-notices.txt の cache-control に no-cache がない：" + t.headers["cache-control"]);
+    if (!t.headers["content-security-policy"])
+      problems.push("/third-party-notices.txt に CSP がない");
+  }
+} catch { problems.push("/third-party-notices.txt に接続できない"); }
 for (const p of problems) console.log(p);
 process.exit(problems.length === 0 ? 0 : 1);
 '
@@ -177,7 +192,7 @@ app_http_checks() { # 使い方：app_http_checks <コンテナ>
     *) ng "app の HTTP：期待する CSP の値を packages/shared/src/constants.ts から読めない（ファイルの形式が変わった可能性。読めた値：'$csp'）。CSP の不一致ではない。expected_csp の sed を見直す"; return ;;
   esac
   if out=$(docker exec -e "EXPECT_BUILD_ID=$build_id" -e "EXPECT_CSP=$csp" "$1" node --input-type=module -e "$APP_CHECK" 2>&1); then
-    ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401"
+    ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401、/third-party-notices.txt は 200・text/plain・nosniff・no-cache・CSP"
   else
     ng "app の HTTP の確認：$out"
   fi

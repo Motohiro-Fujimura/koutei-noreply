@@ -158,6 +158,31 @@ jobs:
           esac
       - name: ビルド（Dockerfile の手順の確認。ランナーと同じ向き）
         run: docker build --build-arg "BUILD_ID=${BUILD_ID}" --tag koutei-ci:test .
+      # リリースのビルド（REQUIRE_PINNED_BASE=true）の検査 RUN を、実際のビルドで通す（x86_64 の1向きだけ。RV6-040）。
+      # 基底イメージは Dockerfile の ARG NODE_IMAGE の既定値が唯一の正本（SEC-143）。ここではその行から読む（2か所に書かない）。
+      # (1) 正本のとおり（ダイジェスト固定）と有効な ID（ci-<SHA>）で通ること、(2) BUILD_ID=v2 は、ビルド ID の検査で止まること。
+      - name: リリースのビルド（ダイジェスト固定・REQUIRE_PINNED_BASE=true）と、不正なビルド ID の拒否
+        if: matrix.arch == 'x86_64'
+        run: |
+          NODE_IMAGE_PINNED="$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+          case "${NODE_IMAGE_PINNED}" in
+            node:*@sha256:????????????????????????????????????????????????????????????????) ;;
+            *) echo "Dockerfile の ARG NODE_IMAGE が、ダイジェストで固定されていない：'${NODE_IMAGE_PINNED}'" >&2; exit 1 ;;
+          esac
+          docker build \
+            --build-arg "NODE_IMAGE=${NODE_IMAGE_PINNED}" \
+            --build-arg REQUIRE_PINNED_BASE=true \
+            --build-arg "BUILD_ID=${BUILD_ID}" \
+            --tag koutei-ci:pinned .
+          if docker build --progress=plain \
+            --build-arg "NODE_IMAGE=${NODE_IMAGE_PINNED}" \
+            --build-arg REQUIRE_PINNED_BASE=true \
+            --build-arg BUILD_ID=v2 \
+            --tag koutei-ci:bad-id . > bad-id.log 2>&1; then
+            echo "BUILD_ID=v2 のリリースのビルドが通ってしまった" >&2; exit 1
+          fi
+          # 別の理由（通信の失敗など）で落ちたのではなく、ビルド ID の検査で止まったことを確かめる
+          grep -Eq "^#[0-9]+ [0-9.]+ リリースのビルドの BUILD_ID は" bad-id.log || { cat bad-id.log >&2; echo "ビルド ID の検査で止まっていない" >&2; exit 1; }
       # 構成・読み取り専用のルート・entrypoint の拒否・許可した環境変数だけでの起動（app・ops・restore は待った後も running）・
       # app の HTTP（/ の CSP・/healthz の 503・認証なしの /sync の 401）・--network none での prisma・ビルド ID の不一致を、
       # 1つのスクリプトで確かめる。**同じスクリプトを手元の Docker（Git Bash）でも流せる**（docker/verify-image.sh）。

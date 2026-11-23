@@ -63,7 +63,7 @@ describe('設定（config）', () => {
     expect(() => buildEnvConfig('prod', { allowPlaceholders: 'true' })).toThrow(/BUILD_ID/);
   });
 
-  it('リリースのビルド ID の形式（RV6-032）：末尾が7〜40桁の16進で12〜64文字。短い・ありふれた値は stg・prod とも失敗する', () => {
+  it('リリースのビルド ID の形式（RV6-032）：末尾が7桁以上の小文字の16進で12〜64文字。短い・ありふれた値は stg・prod とも失敗する', () => {
     const base = { allowPlaceholders: 'true' };
     const sha40 = '0123456789abcdef0123456789abcdef01234567';
     for (const env of ['stg', 'prod'] as const) {
@@ -75,6 +75,8 @@ describe('設定（config）', () => {
         'abc1234',
         'build-1234567G',
         'ci-abc123',
+        'ci-abcdef01', // 11文字（境界の下）
+        'release-ABCDEF0', // 末尾が大文字
       ]) {
         expect(() => buildEnvConfig(env, { ...base, buildId: bad }), `${env} ${bad}`).toThrow(
           /buildId/,
@@ -86,6 +88,7 @@ describe('設定（config）', () => {
         'v1.2.3-0123abc',
         sha40,
         'abcdef0123456',
+        'ci-abcdef012', // 12文字（境界）
       ]) {
         expect(buildEnvConfig(env, { ...base, buildId: good }).appBuildId, good).toBe(good);
       }
@@ -296,37 +299,85 @@ describe('実際のデプロイでは4つの値を別々に渡す（RV6-019）',
   });
 });
 
-describe('Dockerfile のリリースのビルド ID の検査は BUILD_ID_RE と同じ判定（RV6-032）', () => {
-  const dockerfile = readFileSync(
-    resolve(import.meta.dirname, '..', '..', '..', 'Dockerfile'),
-    'utf8',
-  );
-  const hasGrep = spawnSync('grep', ['-Eq', '^[a-f]{2,3}$'], { input: 'abc' }).status === 0;
-  it('Dockerfile に、12〜64文字と末尾の16進（7〜40桁）の検査がある', () => {
-    expect(dockerfile).toContain("grep -Eq '^[A-Za-z0-9._-]{12,64}$'");
-    expect(dockerfile).toContain("grep -Eq '[0-9a-f]{7,40}$'");
+describe('Dockerfile のリリースのビルド ID の検査は BUILD_ID_RE と同じ判定（RV6-032・037・038）', () => {
+  const root = resolve(import.meta.dirname, '..', '..', '..');
+  const dockerfile = readFileSync(resolve(root, 'Dockerfile'), 'utf8');
+  const script = resolve(root, 'docker', 'check-build-id.sh');
+  const hasSh = spawnSync('sh', ['-c', 'exit 0']).status === 0;
+  const sha40 = '0123456789abcdef0123456789abcdef01234567';
+  const inputs = [
+    '1',
+    '1.0.0',
+    'v2',
+    'abc1234',
+    'release-1',
+    'ci-abc123',
+    'abcdef0123456',
+    `ci-${sha40}`,
+    '20261118-abcdef01234',
+    'x'.repeat(57) + 'abcdef0',
+    'x'.repeat(58) + 'abcdef0',
+    'ci-0123456G',
+    'ci-abcdef01', // 11文字（拒否）
+    'ci-abcdef012', // 12文字（許可）
+    'release-ABCDEF0', // 末尾が大文字（拒否）
+  ];
+  const viaScript = (s: string, mode: string) =>
+    spawnSync('sh', [script, s, mode], { encoding: 'utf8' }).status === 0;
+
+  it('Dockerfile の3か所すべてが共通の検査（docker/check-build-id.sh）を使い、grep の行ごとの判定は使わない', () => {
+    expect(
+      dockerfile.match(/sh docker\/check-build-id\.sh "\$\{BUILD_ID\}"( release)?/g),
+    ).toHaveLength(2);
+    // 実行用のイメージでは COPY せず bind マウントで使う（層に残さない。SEC-144）
+    expect(dockerfile).toContain(
+      'RUN --mount=type=bind,source=docker/check-build-id.sh,target=/tmp/check-build-id.sh',
+    );
+    expect(dockerfile).toContain('sh /tmp/check-build-id.sh "${BUILD_ID}"');
+    expect(dockerfile).not.toMatch(/COPY docker\/check-build-id\.sh/);
+    expect(dockerfile).toMatch(/^# syntax=docker\/dockerfile:1\.([7-9]|\d{2,})/m);
+    expect(dockerfile).not.toMatch(/BUILD_ID.*grep -E/);
   });
-  it.skipIf(!hasGrep)('同じ入力で、grep -E の2段の検査と BUILD_ID_RE の結果が一致する', () => {
-    const sha40 = '0123456789abcdef0123456789abcdef01234567';
-    const inputs = [
-      '1',
-      '1.0.0',
-      'v2',
-      'abc1234',
-      'release-1',
-      'ci-abc123',
-      'abcdef0123456',
-      `ci-${sha40}`,
-      '20261118-abcdef01234',
-      'x'.repeat(57) + 'abcdef0',
-      'x'.repeat(58) + 'abcdef0',
-      'ci-0123456G',
+  it('式を { 7,40 } から { 7 } に簡約しても、元の式と同じ判定（上限は効いていなかった）', () => {
+    const old = /^(?=[A-Za-z0-9._-]{12,64}$)[A-Za-z0-9._-]*[0-9a-f]{7,40}$/;
+    const extra = [
+      'a'.repeat(64),
+      'a'.repeat(65),
+      '-'.repeat(12),
+      'ab-0123456',
+      '0123456'.padEnd(12, 'g'),
     ];
-    const g = (pat: string, s: string) =>
-      spawnSync('grep', ['-Eq', pat], { input: s, encoding: 'utf8' }).status === 0;
-    for (const s of inputs) {
-      const viaGrep = g('^[A-Za-z0-9._-]{12,64}$', s) && g('[0-9a-f]{7,40}$', s);
-      expect(viaGrep, s).toBe(BUILD_ID_RE.test(s));
+    for (const s of [...inputs, ...extra]) expect(BUILD_ID_RE.test(s), s).toBe(old.test(s));
+  });
+  it.skipIf(!hasSh)(
+    '同じ入力で、検査のスクリプト（release）と BUILD_ID_RE の結果が一致する',
+    () => {
+      for (const s of inputs) expect(viaScript(s, 'release'), s).toBe(BUILD_ID_RE.test(s));
+    },
+  );
+  it.skipIf(!hasSh)('通常の検査：1〜64文字の英数字・._-、dev は拒否', () => {
+    for (const ok of ['1', 'v2', 'a'.repeat(64)]) expect(viaScript(ok, ''), ok).toBe(true);
+    for (const ng of ['', 'dev', 'a'.repeat(65), 'a b', 'a/b'])
+      expect(viaScript(ng, ''), ng).toBe(false);
+  });
+  it.skipIf(!hasSh)('改行を含む値は、どの行が合っていても拒否する（RV6-038）', () => {
+    for (const mode of ['', 'release']) {
+      // Windows の引数渡しは末尾の改行を落とすため、sh の中で printf %b で改行を作って渡す
+      for (const esc of ['bad!\\nci-' + sha40, 'ci-' + sha40 + '\\n', 'a\\nb']) {
+        const r = spawnSync(
+          'sh',
+          [
+            '-c',
+            'id=$(printf %b "$1"; printf X); id=${id%X}; exec sh "$2" "$id" "$3"',
+            '_',
+            esc,
+            script,
+            mode,
+          ],
+          { encoding: 'utf8' },
+        );
+        expect(r.status, esc).toBe(1);
+      }
     }
   });
 });
