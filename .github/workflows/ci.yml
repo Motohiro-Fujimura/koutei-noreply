@@ -165,10 +165,9 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           NODE_IMAGE_PINNED="$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
-          case "${NODE_IMAGE_PINNED}" in
-            node:*@sha256:????????????????????????????????????????????????????????????????) ;;
-            *) echo "Dockerfile の ARG NODE_IMAGE が、ダイジェストで固定されていない：'${NODE_IMAGE_PINNED}'" >&2; exit 1 ;;
-          esac
+          # 形の検査：16進64文字だけを許す（SEC-150）。base-image-check.yml（docker/check-base-digest.sh）も同じ検査
+          printf '%s\n' "${NODE_IMAGE_PINNED}" | grep -Eq '^node:[^@]+@sha256:[0-9a-f]{64}$' \
+            || { echo "Dockerfile の ARG NODE_IMAGE が、ダイジェストで固定されていない：'${NODE_IMAGE_PINNED}'" >&2; exit 1; }
           docker build \
             --build-arg "NODE_IMAGE=${NODE_IMAGE_PINNED}" \
             --build-arg REQUIRE_PINNED_BASE=true \

@@ -1,0 +1,24 @@
+# 基底イメージのダイジェストが古くなっていないかの毎週の確認（RV7-026・SEC-149）。
+# Dependabot は `FROM ${NODE_IMAGE}` の ARG の既定値を追えない見込みのため、Dockerfile の ARG NODE_IMAGE と、
+# 同じタグの今の index のダイジェストを比べ、違えば失敗させる（失敗の通知で気づく）。読むだけで、何も変更・push しない。
+# 上げる手順と頻度（Node の修正版の公開から7日以内）：docs/09_release/環境構成.md 3章。
+name: base-image-check
+
+on:
+  schedule:
+    - cron: '17 21 * * 1' # 毎週月曜 21:17 UTC（火曜の朝・日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Dockerfile の基底イメージのダイジェストと、今のタグの index を比べる
+        run: sh docker/check-base-digest.sh
