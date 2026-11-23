@@ -4,7 +4,7 @@
 # Dockerfile の ARG NODE_IMAGE（タグ＋ダイジェスト）を読み、次の2つを確かめる。読むだけで、何も取得・変更しない。
 #   (1) 同じタグの今の index のダイジェストと同じか。linux/amd64・linux/arm64 の両方を含む index（manifest list）であること。
 #   (2) 変種を固定しないタグ（node:24-alpine）の今の Node の版（config の NODE_VERSION。linux/amd64）と、固定したイメージの
-#       Node の版が同じか。固定したタグ（24-alpine3.22）は、Alpine の新しい版が出ると更新されなくなる。それに気づくため（SEC-151）。
+#       Node の版が同じか。固定したタグ（24-alpine3.<版>。例：24-alpine3.24）は、Alpine の新しい版が出ると更新されなくなる。それに気づくため（SEC-151）。
 # 終了コード：0 ＝ 一致、1 ＝ 古い（ダイジェスト・Node の版のどちらかが違う。上げる手順は docs/09_release/環境構成.md 3章）、
 #            2 ＝ 読めない・形が違う・確認できない（ネットワーク・docker の問題。確認できないときだけ、間を置いて再試行する）。
 # 結果（一致・古い・確認できない）は、GITHUB_STEP_SUMMARY があればそこにも書く（なくても動く。SEC-152）。
@@ -13,11 +13,17 @@ set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 attempts="${CHECK_ATTEMPTS:-3}"
 retry_sleep="${CHECK_RETRY_SLEEP:-20}"
+# 正の整数だけ。上限：回数 10、間隔 300 秒（RV7-033・SEC-156）
+case "$attempts" in '' | *[!0-9]* | 0 | 0[0-9]*) echo "CHECK_ATTEMPTS は正の整数（1〜10）：'$attempts'" >&2; exit 2 ;; esac
+case "$retry_sleep" in '' | *[!0-9]* | ?????*) echo "CHECK_RETRY_SLEEP は 0〜300 の整数：'$retry_sleep'" >&2; exit 2 ;; esac
+if [ "$attempts" -gt 10 ] || [ "$retry_sleep" -gt 300 ]; then echo "CHECK_ATTEMPTS は10以下、CHECK_RETRY_SLEEP は300以下" >&2; exit 2; fi
 
 summary() { # 使い方：summary <見出し> <本文>
-  echo "$1：$2"
+  # 外部の出力（docker の失敗の文）が入りうるため、改行を空白にし、:: （ワークフローのコマンド）を無害にする（SEC-157）
+  body="$(printf '%s' "$2" | tr '\n\r' '  ' | sed 's/::/: :/g')"
+  echo "$1：$body"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    printf '### 基底イメージの確認：%s\n\n%s\n\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+    printf '### 基底イメージの確認：%s\n\n%s\n\n' "$1" "$body" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
   fi
 }
 
@@ -35,7 +41,7 @@ if ! printf '%s\n' "$ref" | grep -Eq '^node:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$
 fi
 tag="${ref%%@*}"
 pinned="${ref##*@}"
-# 変種を固定しないタグ：node:24-alpine3.22 → node:24-alpine
+# 変種を固定しないタグ：node:24-alpine3.24 → node:24-alpine
 floating="$(printf '%s\n' "$tag" | sed -En 's/^(node:[0-9]+(\.[0-9]+)*-alpine)[0-9.]+$/\1/p')"
 if [ -z "$floating" ]; then
   summary "確認できない" "タグ ${tag} から、変種を固定しないタグ（node:<版>-alpine）を作れない。check-base-digest.sh を見直す"
@@ -64,6 +70,9 @@ check_once() {
   done
   pinned_ver="$(node_version "$ref")"
   float_ver="$(node_version "$floating")"
+  # 版は数字3つの形だけ受け付ける（SEC-157）
+  printf '%s\n' "$pinned_ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || pinned_ver=""
+  printf '%s\n' "$float_ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || float_ver=""
   status=0
   msg="Dockerfile のダイジェスト ${pinned}（Node ${pinned_ver:-不明}）、今の ${tag} は ${current}、今の ${floating} の Node は ${float_ver:-不明}。"
   if [ "$pinned" != "$current" ]; then

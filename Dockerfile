@@ -21,7 +21,7 @@
 # apk の更新（`apk upgrade`）は、基底イメージを固定しても、ビルドの時点の最新の修正を取り込む（再現性より修正の取り込みを優先。RV6-022）。
 
 # ダイジェストは、amd64 と arm64 を含むマルチアーキテクチャの index のもの（確認方法は docs/09_release/環境構成.md）
-ARG NODE_IMAGE=node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a
+ARG NODE_IMAGE=node:24-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 
 # ---- RDS の CA の束 ----
 FROM ${NODE_IMAGE} AS rds-ca

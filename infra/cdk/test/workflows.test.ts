@@ -91,6 +91,12 @@ describe('check-base-digest.sh の版の確認・再試行・結果の記録（S
     expect(sh).toMatch(/docker.{1,2}distribution.{1,2}manifest.{1,2}list/); // Docker の manifest list
     expect(sh).toMatch(/oci.{1,2}image.{1,2}index/);
   });
+  it('再試行の回数・間隔は正の整数に限り上限を置く。版は数字3つの形だけ。要約の :: を無害にする（SEC-156・157）', () => {
+    expect(sh).toContain('"$attempts" -gt 10');
+    expect(sh).toContain('"$retry_sleep" -gt 300');
+    expect(sh).toContain('^[0-9]+');
+    expect(sh).toContain("sed 's/::/: :/g'");
+  });
   it('スクリプトは読むだけ（pull・push・login・run をしない）', () => {
     expect(sh).not.toMatch(/docker (pull|push|login|run|build)\b/);
   });
