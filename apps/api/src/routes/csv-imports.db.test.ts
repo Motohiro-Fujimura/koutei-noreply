@@ -8,7 +8,7 @@
 import iconv from 'iconv-lite';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CSV_COMMIT_LOCK_KEY, CSV_LIMITS, MAX_LENGTH } from '@app/shared';
+import { CSV_COMMIT_LOCK_KEY, CSV_LIMITS, MAX_LENGTH, WRITE_LOCK_KEY } from '@app/shared';
 import { call, createTestApp, type TestApp } from '../test-support/db-app.js';
 import {
   api,
@@ -81,6 +81,40 @@ async function okUpload(a: Actor, rows: string[][]) {
 /** 確定（再認証は、第二要素の確認の直後の 5 分以内）。 */
 function commit(a: Actor, id: string, version: number) {
   return api(t, 'POST', `/csv-imports/${id}/commit`, a.l, { version });
+}
+
+/**
+ * 確定の同時実行の試験の止め具（BUG-005）。別の接続で書き込みのロック（WRITE_LOCK_KEY）を持ったまま fn を実行し、
+ * 最後に必ず外す。確定は専用のロック（CSV_COMMIT_LOCK_KEY）を取った直後に書き込みのロックで待つため、先の確定を
+ * 「専用のロックを持った状態」で確実に止められる（送る間隔などの時間に頼らない）。
+ * 注：書き込みのロックの待ちは製品の lock_timeout（3 秒）で 503 になるため、止めている間の処理は小さく保つ。
+ */
+async function withWriteLockHeld<T>(fn: () => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+  await client.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [WRITE_LOCK_KEY]);
+    try {
+      return await fn();
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [WRITE_LOCK_KEY]);
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+/** ある確定が専用のロックを持ち、書き込みのロックを待っている状態になるまで待つ（pg_locks で確かめる）。 */
+async function untilCommitHoldsLockAndWaits(): Promise<void> {
+  for (let i = 0; i < 1_000; i++) {
+    const [st] = await t.owner.$queryRaw<{ holding: number; waiting: number }[]>`
+      SELECT count(*) FILTER (WHERE objid::bigint = ${CSV_COMMIT_LOCK_KEY}::bigint AND granted)::int AS holding,
+             count(*) FILTER (WHERE objid::bigint = ${WRITE_LOCK_KEY}::bigint AND NOT granted)::int AS waiting
+      FROM pg_locks WHERE locktype = 'advisory' AND classid = 0`;
+    if (st !== undefined && st.holding >= 1 && st.waiting >= 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error('確定が専用のロックを持って待つ状態にならない');
 }
 
 async function counts(ownerId: string) {
@@ -843,9 +877,9 @@ describe('確定の再認証（SEC-007）と同時実行（SEC-002）', () => {
   it('確定中に別の確定が来たら、2 本目は 409 IMPORT_IN_PROGRESS。1 本目は成功する', async () => {
     const a = await newAdmin(t);
     const b = await newAdmin(t);
-    const bigRows = (label: string): string[][] => [
+    const rowsOf = (label: string, n: number): string[][] => [
       HEADER,
-      ...Array.from({ length: 1_500 }, (_, i) =>
+      ...Array.from({ length: n }, (_, i) =>
         rowOf({
           'No.': String(i + 1),
           案件区分: categoryName,
@@ -855,12 +889,23 @@ describe('確定の再認証（SEC-007）と同時実行（SEC-002）', () => {
         }),
       ),
     ];
-    const sa = await okUpload(a, bigRows(pname('並行A')));
-    const sb = await okUpload(b, bigRows(pname('並行B')));
-    const first = commit(a, sa['id'], 1);
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    const second = commit(b, sb['id'], 1);
-    const [r1, r2] = await Promise.all([first, second]);
+    const sa = await okUpload(a, rowsOf(pname('並行A'), 50));
+    const sb = await okUpload(b, rowsOf(pname('並行B'), 1));
+    // 1 本目を「確定の専用のロックを持った状態」で確実に止める（BUG-005）。以前は 1 本目を送って 15ms 待ち 2 本目を
+    // 送っていたが、専用のロックはロックの外の読み取り（行の読み込み）の後に取るため、混雑しだいで 2 本目が先に取り、
+    // 1 本目が 409 になることがあった。書き込みのロック（WRITE_LOCK_KEY）を別の接続で持つと、1 本目は専用のロックを
+    // 取った直後に書き込みのロックで待つ。待ちは pg_locks で確かめる（時間に頼らない。withWriteLockHeld）。
+    // 書き込みのロックの待ちは lock_timeout（3 秒）で 503 になるため、2 本目は 1 行の小さい取り込みにしてすぐ返す。
+    let first: ReturnType<typeof commit> | undefined;
+    const r2 = await withWriteLockHeld(async () => {
+      first = commit(a, sa['id'], 1);
+      await untilCommitHoldsLockAndWaits();
+      // 1 本目が専用のロックを持っている間の 2 本目は、待たずに 409。
+      return commit(b, sb['id'], 1);
+    }).finally(async () => {
+      await first?.catch(() => undefined); // 途中で失敗しても、1 本目の終わりを待ってから次へ進む
+    });
+    const r1 = await (first as ReturnType<typeof commit>);
     expect(r1.status, JSON.stringify(r1.body)).toBe(200);
     expectProblem(r2, 409, 'IMPORT_IN_PROGRESS');
     // 2 本目は何も変えていない。もう一度確定すれば成功する。
@@ -1250,15 +1295,33 @@ describe('確定の同時 1 本をタスクをまたいで守る（RV5-004）と
   it('同時に 2 本（別の管理者・別の取り込み）送ると、1 本が成功し、もう 1 本は 409 IMPORT_IN_PROGRESS。終われば次が通る', async () => {
     const a = await newAdmin(t);
     const b = await newAdmin(t);
-    const big = (label: string): string[][] => [
+    const rows = (label: string): string[][] => [
       HEADER,
-      ...Array.from({ length: 1_000 }, (_, i) =>
+      ...Array.from({ length: 5 }, (_, i) =>
         rowOf({ 案件区分: categoryName, 案件名: label, タスク: `同時 ${i}` }),
       ),
     ];
-    const sa = await okUpload(a, big(pname('同時A')));
-    const sb = await okUpload(b, big(pname('同時B')));
-    const [r1, r2] = await Promise.all([commit(a, sa['id'], 1), commit(b, sb['id'], 1)]);
+    const sa = await okUpload(a, rows(pname('同時A')));
+    const sb = await okUpload(b, rows(pname('同時B')));
+    // 2 本を確実に重ねる（BUG-005）。以前は Promise.all で送るだけで、1 本目の確定が 2 本目のロックの試行より前に
+    // 終わると両方 200 になりえた。書き込みのロックを持った状態で 2 本を同時に送ると、先に専用のロックを取った側は
+    // 書き込みのロックで止まり（pg_locks で確かめる）、もう 1 本は待たずに 409 で返る。どちらが勝つかは問わない。
+    // 書き込みのロックの待ちは lock_timeout（3 秒）で 503 になるため、取り込みは 5 行の小さいものにした。
+    let sent: [ReturnType<typeof commit>, ReturnType<typeof commit>] | undefined;
+    await withWriteLockHeld(async () => {
+      const both: [ReturnType<typeof commit>, ReturnType<typeof commit>] = [
+        commit(a, sa['id'], 1),
+        commit(b, sb['id'], 1),
+      ];
+      sent = both;
+      await untilCommitHoldsLockAndWaits();
+      // 勝った側は止まっているので、先に返るのは負けた側（409）。
+      await Promise.race(both);
+    }).finally(async () => {
+      if (sent !== undefined) await Promise.allSettled(sent);
+    });
+    if (sent === undefined) throw new Error('確定を送れなかった');
+    const [r1, r2] = await Promise.all(sent);
     const codes = [r1.status, r2.status].sort();
     expect(codes).toEqual([200, 409]);
     const loser = r1.status === 409 ? r1 : r2;

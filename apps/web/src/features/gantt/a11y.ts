@@ -71,7 +71,8 @@ export function stepRange(
 }
 
 export interface BarA11yOptions {
-  readonly: boolean;
+  /** 閲覧のみか（Space で編集に入る時点の値を読む） */
+  readonly: () => boolean;
   announce: (message: string) => void;
   /** 編集の開始・終了（保留の判定に使う） */
   onEditing?: (editing: boolean) => void;
@@ -82,14 +83,26 @@ export interface BarA11yOptions {
 }
 
 /**
+ * 後始末の関数。`refresh` は名札・色・強調・読み取り専用だけを付け直す（編集の状態は保つ）。
+ * `cancelEdit` は編集中なら Esc と同じく元の日付へ戻して通知する（編集していなければ何もしない。RVT-003）。
+ */
+export type BarA11yHandle = (() => void) & {
+  refresh: () => void;
+  cancelEdit: (message: string) => void;
+};
+
+/**
  * SVAR の棒は tabindex=-1・役割なし・名前なしのため、設計 9章・DES-111 を満たすようアプリ側で補う（試作と同じ）。
  *  1) 棒に tabindex=0・role=button・aria-label を付ける。仮想化で棒が出入りするので MutationObserver で付け直す。
  *     あわせて、状態の色（`--bar-tag`）・強調（`data-changed`）・読み取り専用（`data-readonly`。アーカイブ中）を付ける。
  *  2) キーボード編集：Space で編集に入る →（←→ 全体、Shift+←→ 終了日、Ctrl+←→ 開始日）→ Enter 確定／Esc 取消。
  *     編集中に焦点が棒の外へ出たら取り消す（RV4-008）。アーカイブ中の棒は編集に入らない（RV4-007）。
  *     開始日未設定の棒は開始を動かせない（RV4-009）。
+ *
+ * 戻り値は後始末の関数。編集の状態はこの中に持つため、データが変わるたびに付け直してはいけない（BUG-001）。
+ * データの変更で名札などを付け直すときは `refresh` を呼ぶ（編集の状態は保つ）。
  */
-export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOptions): () => void {
+export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOptions): BarA11yHandle {
   const patch = () => {
     const changed = opts.highlighted?.();
     host.querySelectorAll<HTMLElement>('.wx-bar[data-id]').forEach((el) => {
@@ -151,13 +164,18 @@ export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOption
     const done = () => {
       window.setTimeout(() => opts.onEditing?.(false), 0);
     };
-    void Promise.resolve(
-      api.exec('update-task', {
-        id: e.id,
-        task: { start: e.orig.start, end: e.orig.end },
-        inProgress: true,
-      }),
-    ).then(done, done);
+    // 部品が作り直される途中などで exec が例外・拒否になっても、保留の解除は必ず行う
+    try {
+      void Promise.resolve(
+        api.exec('update-task', {
+          id: e.id,
+          task: { start: e.orig.start, end: e.orig.end },
+          inProgress: true,
+        }),
+      ).then(done, done);
+    } catch {
+      done();
+    }
   };
   const onKey = (ev: KeyboardEvent) => {
     const bar = (ev.target as HTMLElement).closest<HTMLElement>('.wx-bar[data-id]');
@@ -170,7 +188,7 @@ export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOption
       if (summary) return;
       if (ev.key === ' ') {
         ev.preventDefault();
-        if (opts.readonly) return;
+        if (opts.readonly()) return;
         if (t['archived'] === true) {
           opts.announce(m.save.archived);
           return;
@@ -216,8 +234,12 @@ export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOption
       );
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
-      apply(false);
-      opts.announce(m.edit.confirmed);
+      // 通知は1つにまとめる（RVT-007）。日付を変えたときは保存の結果（GanttView の保存の処理）だけを出す
+      const same =
+        edit.range.start.getTime() === edit.orig.start.getTime() &&
+        edit.range.end.getTime() === edit.orig.end.getTime();
+      if (same) opts.announce(m.edit.unchanged);
+      else apply(false);
       finish();
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
@@ -234,10 +256,11 @@ export function installBarA11y(api: IApi, host: HTMLElement, opts: BarA11yOption
   };
   host.addEventListener('keydown', onKey, true);
   host.addEventListener('focusout', onFocusOut, true);
-  return () => {
+  const dispose = () => {
     mo.disconnect();
     host.removeEventListener('keydown', onKey, true);
     host.removeEventListener('focusout', onFocusOut, true);
     if (edit) finish();
   };
+  return Object.assign(dispose, { refresh: patch, cancelEdit: cancel });
 }

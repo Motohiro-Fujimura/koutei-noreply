@@ -40,6 +40,12 @@ const CONTEXT_BAR_PATHS = ['/', '/tasks', '/kanban', '/gantt'];
  * プロジェクトの選択（複数選択可。設計 5.1・5.9）。「すべて」＝参照できる全プロジェクト。
  * 既定はアーカイブを除き、「アーカイブを含む」で切り替える。URL の project・archived に持つ。
  */
+/** 選択の一覧の高さの上限（PC は 360px、低い画面・スマートフォンでは画面の半分まで） */
+export const PICKER_LIST_STYLE = {
+  maxHeight: 'min(50vh, 360px)',
+  overflowY: 'auto',
+} as const;
+
 function ProjectPicker() {
   const [params, setParams] = useSearchParams();
   const t = messages.tasks.context;
@@ -81,18 +87,22 @@ function ProjectPicker() {
         </Button>
       </Popover.Target>
       <Popover.Dropdown aria-label={t.popupLabel}>
-        <Checkbox.Group value={valid} onChange={(v) => set({ project: v })}>
-          <ul className="plain-list">
-            {visible.map((p) => (
-              <li key={p.id}>
-                <Checkbox
-                  value={p.id}
-                  label={<bdi>{p.isArchived ? `${p.name}${t.archivedSuffix}` : p.name}</bdi>}
-                />
-              </li>
-            ))}
-          </ul>
-        </Checkbox.Group>
+        {/* 件数が多くても画面に収まるよう、一覧だけに高さの上限を付けて中でスクロールさせる（BUG-006）。
+            ［アーカイブを含む］と［選択を解除］は一覧の下に出したままにする。Tab で全件に届き、フォーカスした項目は自動でスクロールされる */}
+        <div className="project-picker-list" style={PICKER_LIST_STYLE}>
+          <Checkbox.Group value={valid} onChange={(v) => set({ project: v })}>
+            <ul className="plain-list">
+              {visible.map((p) => (
+                <li key={p.id}>
+                  <Checkbox
+                    value={p.id}
+                    label={<bdi>{p.isArchived ? `${p.name}${t.archivedSuffix}` : p.name}</bdi>}
+                  />
+                </li>
+              ))}
+            </ul>
+          </Checkbox.Group>
+        </div>
         <Checkbox
           mt="sm"
           label={t.includeArchived}

@@ -277,12 +277,18 @@ describe('#46 PATCH /settings/statuses/{id}', () => {
       409,
       'DUPLICATE_VALUE',
     );
+    // 今の版から必ず違う値を送る（固定値だと、試験用 DB に累積した版と一致しうる。BUG-002）
     const conflict = await api(t, 'PATCH', `/settings/statuses/${s.id}`, admin.l, {
-      version: 99,
+      version: s.version + 1,
       name: 'Z',
     });
     expectProblem(conflict, 409, 'VERSION_CONFLICT');
-    expect(conflict.body.conflict).toMatchObject({ resource: 'status', id: s.id, deleted: false });
+    expect(conflict.body.conflict).toMatchObject({
+      resource: 'status',
+      id: s.id,
+      deleted: false,
+      currentVersion: s.version,
+    });
     expect(conflict.body.conflict.current).toMatchObject({ name: '対応中' });
   });
 
@@ -603,7 +609,8 @@ describe('#49〜#52 区分', () => {
     expect(bad.body.errors[0]).toMatchObject({ field: 'items', code: 'ORDER_MISMATCH' });
     expectProblem(
       await api(t, 'PUT', '/settings/categories/order', admin.l, {
-        items: list.map((x, i) => (i === 0 ? { ...x, version: 50 } : x)),
+        // 今の版から必ず違う値（固定値だと、試験用 DB に累積した版と一致しうる。BUG-002）
+        items: list.map((x, i) => (i === 0 ? { ...x, version: x.version + 1 } : x)),
       }),
       409,
       'VERSION_CONFLICT',

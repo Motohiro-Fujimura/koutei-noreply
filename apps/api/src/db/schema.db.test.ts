@@ -198,22 +198,33 @@ describe('テーブルと索引', () => {
 });
 
 describe('初期データ（0005）', () => {
+  // 0005 が入れた行だけを見る。表全体を見ると、ほかの試験が残した行（有効な区分など）で結果が変わる（BUG-003）。
+  // 初期データの行には固定の ID がないため、マイグレーションの 1 文で同時に作られた最も古い行（作成日時が同じ）とする。
+  // 名前・順序・完了扱いは、試験（settings.db の後始末）が初期の値へ戻す前提。
   it('状態 5 つ（完了だけ完了扱い）・区分 3 つ・期限間近日数 3', async () => {
-    const st = await owner.query<{ name: string; is_done: boolean }>(
-      `SELECT name, is_done FROM statuses WHERE deleted_at IS NULL ORDER BY sort_order`,
+    const st = await owner.query<{ name: string; sort_order: number; is_done: boolean }>(
+      `SELECT name, sort_order, is_done FROM statuses
+       WHERE deleted_at IS NULL AND created_at = (SELECT min(created_at) FROM statuses)
+       ORDER BY sort_order`,
     );
-    expect(st.rows.map((r) => r.name)).toEqual([
-      '未対応',
-      '対応中',
-      '対応済み',
-      '確認済み',
-      '完了',
+    expect(st.rows.map((r) => [r.name, r.sort_order])).toEqual([
+      ['未対応', 1],
+      ['対応中', 2],
+      ['対応済み', 3],
+      ['確認済み', 4],
+      ['完了', 5],
     ]);
     expect(st.rows.filter((r) => r.is_done).map((r) => r.name)).toEqual(['完了']);
-    const cat = await owner.query<{ name: string }>(
-      `SELECT name FROM categories WHERE deleted_at IS NULL ORDER BY sort_order`,
+    const cat = await owner.query<{ name: string; sort_order: number }>(
+      `SELECT name, sort_order FROM categories
+       WHERE deleted_at IS NULL AND created_at = (SELECT min(created_at) FROM categories)
+       ORDER BY sort_order`,
     );
-    expect(cat.rows.map((r) => r.name)).toEqual(['新規開発', '保守運用', '改善提案']);
+    expect(cat.rows.map((r) => [r.name, r.sort_order])).toEqual([
+      ['新規開発', 1],
+      ['保守運用', 2],
+      ['改善提案', 3],
+    ]);
     const s = await owner.query<{ value: number }>(
       `SELECT value FROM settings WHERE key = 'due_soon_days'`,
     );
@@ -994,11 +1005,13 @@ describe('運用の関数 ops_redact_history_value・ops_replace_name_in_memos�
 
   async function anonymizedUser(): Promise<{ id: string; displayName: string }> {
     const id = randomUUID();
-    const displayName = `匿名化済み-${id.slice(0, 4)}`;
+    // UUID 全体で一意にする。先頭 4 文字だけだと、製品の匿名化が試験用 DB に残した行（匿名化済み-0001 のような
+    // 連番）と、16 進がたまたま数字 4 桁になったときに重なり、一意制約に当たる（BUG-003）。
+    const displayName = `匿名化済み-${id}`;
     await owner.query(
       `INSERT INTO users (id, login_id, display_name, role, is_active, password_hash, anonymized_at)
        VALUES ($1, $2, $3, 'member', false, '!anonymized', now())`,
-      [id, `an-${id.slice(0, 8)}`, displayName],
+      [id, `an-${id}`, displayName],
     );
     return { id, displayName };
   }

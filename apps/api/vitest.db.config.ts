@@ -15,5 +15,23 @@ export default defineConfig({
     // 速度のために並列を有効にするなら、先にこれらの試験を行ごとに独立させること。
     fileParallelism: false,
     testTimeout: 30_000,
+    // カバレッジ（7a 工程B・C。pnpm test:db:coverage。単体の coverage/ とは別の coverage-db/。どちらも git 管理外）
+    coverage: {
+      provider: 'v8',
+      reportOnFailure: true,
+      reportsDirectory: './coverage-db',
+      reporter: ['text-summary', 'json-summary', 'json'],
+      include: ['src/**/*.ts'],
+      // 起動の入口は単体の対象外（E2E・運用の確認で確かめる。PMO 決定 2026-11-24）
+      exclude: [
+        'src/**/*.test.ts',
+        'src/generated/**',
+        'src/test-support/**',
+        'src/server.ts',
+        'src/jobs/main.ts',
+        'src/ops/main.ts',
+        'src/csv/validate-worker.ts',
+      ],
+    },
   },
 });

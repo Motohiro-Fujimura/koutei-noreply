@@ -50,3 +50,16 @@ apps/api/src/generated/
 
 # tsx などが、一時フォルダの環境変数（TEMP・TMP・SystemRoot）が無い環境で、カレントの下に作る "undefined/temp/…"（SEC-147）
 **/undefined/
+
+# E2E（tests/e2e）：試験用の鍵・アカウント（乱数で作る）・実行結果
+tests/e2e/.env.e2e
+tests/e2e/.state/
+tests/e2e/.output/
+
+# 負荷試験（tests/perf）：試験用の鍵・パスワード・計測結果
+tests/perf/.env.perf
+tests/perf/.state/
+tests/perf/.output/
+
+# DB 試験のカバレッジ（apps/api の pnpm test:db:coverage）
+coverage-db/

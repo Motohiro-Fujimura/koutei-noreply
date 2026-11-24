@@ -554,19 +554,51 @@ describe('同じ利用者の出力は同時に 1 本（SEC-098 ①・RV5-011）'
   it('同時に 3 本送ると、少なくとも 1 本は 429 RATE_LIMITED（Retry-After つき）。成功した本文は完全。順に送れば受ける。別の利用者は影響しない', async () => {
     const pid = await newProject(uniqueName('出力同時'));
     for (let i = 0; i < 20; i++) await task(pid, { name: `同時${i}` });
-    const [a, b, c] = await Promise.all([
-      api(t, 'GET', `/tasks/export?projectId=${pid}`, admin.l),
-      api(t, 'GET', `/tasks/export?projectId=${pid}`, admin.l),
-      api(t, 'GET', `/tasks/export?projectId=${pid}`, admin.l),
-    ]);
-    const all = [a, b, c];
-    const limited = all.filter((r) => r.status === 429);
-    const ok = all.filter((r) => r.status === 200);
-    expect(limited.length).toBeGreaterThanOrEqual(1);
-    expect(ok.length).toBeGreaterThanOrEqual(1);
-    for (const r of limited) expectProblem(r, 429, 'RATE_LIMITED');
-    for (const r of ok) expect(records(r.body as string)).toHaveLength(21);
+    const other = await newAdmin(t);
+    const url = `/tasks/export?projectId=${pid}`;
+    // 1 本目を枠の中で確実に止める（BUG-004）。20 行の出力は数十ミリ秒で終わるため、3 本を Promise.all で送るだけでは、
+    // 機械の速さ・混雑しだいで 2・3 本目が枠の空いた後に着き、429 が出ないことがあった。
+    // tasks を ACCESS EXCLUSIVE でロックすると、枠を取った後の最初のタスクの読み取りで待つ（枠を取る前の認証・
+    // プロジェクトの確認は tasks を読まない）。待ちの本数は pg_locks の未取得のロックで数える（時間に頼らない）。
+    const waitingOnTasks = async (n: number): Promise<void> => {
+      for (let i = 0; i < 500; i++) {
+        const rows = await t.owner.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks
+          WHERE relation = 'tasks'::regclass AND NOT granted`;
+        if ((rows[0]?.n ?? 0) >= n) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`tasks のロックを待つ要求が ${n} 本にならない`);
+    };
+    let first!: Promise<Awaited<ReturnType<typeof api>>>;
+    let otherUser!: Promise<Awaited<ReturnType<typeof api>>>;
+    const limited = await t.owner.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE`;
+        first = api(t, 'GET', url, admin.l);
+        await waitingOnTasks(1); // 1 本目は枠を取り、出力の途中で止まっている
+        // 同じ利用者の 2・3 本目は、枠が埋まっているので 429。
+        const rejected = await Promise.all([
+          api(t, 'GET', url, admin.l),
+          api(t, 'GET', url, admin.l),
+        ]);
+        // 別の利用者は影響しない（全体の同時の上限 2 本の内）。429 にならず、同じく出力の途中で待つ。
+        otherUser = api(t, 'GET', url, other.l);
+        await waitingOnTasks(2);
+        return rejected;
+      },
+      { timeout: 30_000, maxWait: 5_000 },
+    );
+    for (const r of limited) {
+      expectProblem(r, 429, 'RATE_LIMITED');
+      expect(r.headers['retry-after']).toBe('1');
+    }
+    // ロックを外すと、止めていた出力は完全な本文で終わる。
+    for (const r of [await first, await otherUser]) {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(records(r.body as string)).toHaveLength(21);
+    }
     // 終わった後は、同じ利用者でも受ける。
-    expect((await api(t, 'GET', `/tasks/export?projectId=${pid}`, admin.l)).status).toBe(200);
+    expect((await api(t, 'GET', url, admin.l)).status).toBe(200);
   });
 });

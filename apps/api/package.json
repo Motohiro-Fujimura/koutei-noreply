@@ -11,12 +11,14 @@
     "lint": "prisma generate && eslint .",
     "typecheck": "prisma generate && tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --maxWorkers=4",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "test:db": "prisma generate && node scripts/with-test-db.mjs vitest run --config vitest.db.config.ts"
+    "test:db": "prisma generate && node scripts/with-test-db.mjs vitest run --config vitest.db.config.ts",
+    "test:db:coverage": "prisma generate && node scripts/with-test-db.mjs vitest run --config vitest.db.config.ts --coverage"
   },
   "dependencies": {
     "@app/shared": "workspace:*",

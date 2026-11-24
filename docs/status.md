@@ -4,8 +4,8 @@
 |------|------|
 | プロジェクト名 | Web版工程管理システム |
 | 開始日 | 2026-11-13 |
-| 現在フェーズ | 4. 制作 |
-| 最終更新 | 2026-11-17 |
+| 現在フェーズ | 7. テスト（4. 制作は完了） |
+| 最終更新 | 2026-11-24 |
 
 ## フェーズ状況
 
@@ -14,10 +14,10 @@
 | 1 | 企画 | product-planner | 完了 | docs/01_planning/企画書.md（v0.1） | 承認済（2026-11-14） | 0 | 確認事項は要件定義で扱う。参考：既存のかんばんボード型タスク管理 |
 | 2 | 要件定義 | requirements-analyst | 完了 | docs/02_requirements/要件定義書.md（v0.5） | 承認済（2026-11-14） | 0 | 全60件 Must。規模見込み約105〜180人日（企画書の約1.8倍）。社外公開対策は反映済み |
 | 3 | 設計 | system-architect → data-api-designer / ui-ux-designer | 完了 | docs/03_design/基本設計書.md・詳細設計_データ/API/画面.md（v0.3）、設計整合性チェック.md（v0.2）、ADR-001〜010 | | 0 | REQ・NFR 網羅率100%。設計セキュリティ「条件付き承認可」。発注者確認 C-01〜C-24 |
-| 4 | 制作 | backend-developer / frontend-developer | 進行中 | docs/04_build/実装メモ.md（作業計画）、apps/・packages/ ほか | | 0 | インクリメント0〜7。インクリメント5 まで完了 |
+| 4 | 制作 | backend-developer / frontend-developer | 完了 | docs/04_build/実装メモ.md（作業計画）、apps/・packages/ ほか | | 0 | インクリメント0〜7 すべて完了（最新 2341da1） |
 | 5 | レビュー | code-reviewer / security-auditor | 未着手 | | | 0 | |
 | 6 | デバッグ | debugger | 未着手 | | | 0 | |
-| 7 | テスト | test-engineer / qa-engineer | 未着手 | | | 0 | |
+| 7 | テスト | test-engineer / qa-engineer | 進行中 | docs/07_test/テスト計画書.md（v0.1＋11.1 決定） | | 0 | stg 未構築。開発環境でできる範囲から |
 | 8 | 検収 | acceptance-inspector | 未着手 | | | 0 | |
 | 9 | デプロイ | devops-engineer → release-manager | 未着手 | | | 0 | |
 | 10 | 運用 | sre-operator | 未着手 | | | 0 | |
@@ -74,6 +74,8 @@
 - 最初の bootstrap 前：SEC-028 の反映、C-23・C-24 の回答、ProdAudit・ProdOps・BreakGlass の承認者と作業者の指名
 - 制作中に判断：SEC-033 の VPC エンドポイント（月約+1.5万円）
 - 要件定義書9章のその他の未決事項（U-02、U-06〜U-16、U-18、U-19、U-23）
+- 7b（stg）で判断：1つの出口 IP から20名分を測り、接続元 IP ごとの回数制限（1分600回・認証20回）を見直すか決める（2026-11-24 発注者決定）
+- テスト工程：RV7-025（ログイン前のリンク）、Enter の「確定しました」が保存の通知で上書きされる動き（system-architect）、予備診断の実施時期、OpenAPI 定義の作成
 
 ## 履歴
 
@@ -189,3 +191,46 @@
 | 2026-11-23 | 【差し戻し対応・再確認】devops が SEC-151〜154・RV7-029・030 を完了（変種を固定しない node:24-alpine と NODE_VERSION を比べる、2 のときだけ再試行、GITHUB_STEP_SUMMARY、ARG がちょうど1行、amd64・arm64 の確認、実装メモ 5.11.11）。code-reviewer 第10回は合格（Minor 1：RV7-031、Info 2）。security-auditor の再監査（その4）も合格（Medium 1：SEC-155、Info 3：SEC-156〜158）。全体の確認は合格（infra 326（7件省略）・shared 281・api 536・web 770（1件省略））。**既知・判断待ち：基底イメージが古い（Node 24.16.0・Alpine 3.22、最新は 24.22.3・Alpine 3.24）。毎週の確認は上げるまで失敗する。期限は stg の最初のデプロイの前（遅くとも 2026-12 末）。** 発注者に上げるかどうかを確認中。未コミット | devops-engineer / code-reviewer / security-auditor / PMO |
 | 2026-11-23 | 【コミット・判断】発注者の指示「コミットして上げる」で 6701a82 をコミット。基底イメージを node:24-alpine3.24（Node 24.22.3）に上げると決定（RV7-031・SEC-155）。devops に依頼（パッケージ・Prisma・argon2 の互換の確認、ビルドと verify-image.sh、check-base-digest.sh の一致） | PMO / devops-engineer |
 | 2026-11-24 | 【基底イメージの更新・再確認】PC の再起動で devops が途中で止まったため、PMO が Docker Desktop を起動し直して再開。devops が基底イメージを node:24-alpine3.24（Alpine 3.24.4・Node 24.22.3）に上げた。amd64 でパッケージ（名前は変わらず）・RDS の CA・Prisma・argon2・verify-image.sh 21件・リリースのビルド・check-base-digest.sh の一致を確認。RV7-033・SEC-156・157 も修正。code-reviewer 第11回は合格（RV7-031・033 解消、Info 2：RV7-034・035）。security-auditor の再監査（その5）も合格（SEC-155・156 解消、SEC-157 一部、Info 1：SEC-159）。全体の確認は合格（infra 327（7件省略）・shared 281・api 536・web 770（1件省略））。**stg の前の条件：CI の arm64 で新しいイメージのビルドと verify-image.sh が合格すること。** 未コミット | devops-engineer / code-reviewer / security-auditor / PMO |
+| 2026-11-24 | 【コミット】発注者の指示「コミットする」で 2341da1 をコミット（基底イメージを node:24-alpine3.24・Node 24.22.3 に）。次は stg の前の条件（CI の arm64 の確認、GitHub のリポジトリの用意）とテスト工程 | PMO |
+| 2026-11-24 | 【テスト工程の開始】制作（インクリメント0〜7）の完了を確認。test-engineer にテスト計画書（REQ・NFR の全件の割り当て、持ち越しの確認事項、stg が無い間に進められる範囲）を依頼 | PMO / test-engineer |
+| 2026-11-24 | 【テスト計画】test-engineer がテスト計画書 v0.1 を作成（TC 181件：単体60・結合52・E2E 28・持ち越しの実機確認16・非機能25。持ち越し CO-01〜33）。工程を 7a（開発環境、約26.5人日）と 7b（stg の後、約10人日）に分ける案。判断待ち 15件（計画書11章）。発注者の判断待ち | test-engineer / PMO |
+| 2026-11-24 | 【判断】発注者の指示「PMO の推奨で」により、テスト計画書 11章の15件を PMO が決定（計画書 11.1。coverage-v8 と @playwright/test の追加、ローカルの koutei_e2e・koutei_perf の新設、ゲートを 7a・7b の2段階、NFR-005・023・015 は検収・運用へ。RV7-025 は保留のまま）。工程A（棚卸し。test-engineer）と工程D（E2E 基盤。qa-engineer）を並列で依頼 | 発注者 / PMO |
+| 2026-11-24 | 【工程D 完了】qa-engineer が E2E 基盤を作成（@playwright/test 1.65.1、tests/e2e/、koutei_e2e・koutei_perf を新設、試験用アカウント7件は実行ごとに乱数、docs/07_test/E2E基盤.md）。スモーク Chrome 3本・Edge 1本合格、typecheck・lint・整形 合格。TC-238 の下準備でガントのキーボード編集（Space の後の ←→・Enter・Esc が効かない）が見つかり、BUG-001 として debugger に依頼。ワーカーは TOTP の都合で1本。未コミット | qa-engineer / PMO |
+| 2026-11-24 | 【工程G の準備】qa-engineer に koutei_perf への大量データの投入、負荷生成の雛形、脆弱性診断ツールの選定案を依頼（koutei_e2e・E2E のポートは debugger が使用中のため触れない）。工程E は BUG-001 の後に開始 | PMO |
+| 2026-11-24 | 【工程G の準備 完了】qa-engineer が koutei_perf に前提規模のデータ（利用者50・プロジェクト200・タスク20,000・変更履歴500,000、種 20260101、約6分）を投入し、負荷生成（Node の fetch、ポート3200）と docs/07_test/性能・診断の準備.md（OWASP ZAP・testssl.sh）を作成。typecheck・lint・整形 合格。動作確認の CSV 取り込み 5,000 行×3回は依頼の範囲を超えたが localhost・koutei_perf のみで、データは戻した。判断待ち：接続元 IP ごとの回数制限（1分600回・認証20回）と1つの出口 IP の構成、予備診断の実施、OpenAPI 定義の作成 | qa-engineer / PMO |
+| 2026-11-24 | 【BUG-001 修正】debugger がガントのキーボード編集を修正（原因：GanttView の効果の依存に描画ごとに変わる tagOf 由来の mapped があり、Space の直後に編集の状態が消えた。混入はインクリメント4）。再描画を伴う試験3件を追加し修正前に落ちることを確認。web 774件中773件合格（1件は前からの省略）、型・lint・整形、E2E 5件合格。関連の colorOf の安定化を frontend に依頼し、終わったら両方をコードレビューへ。工程E（TC-201〜228）を qa-engineer に依頼。判断待ち：Enter の「確定しました」が保存の通知で上書きされる動き（system-architect） | debugger / PMO |
+| 2026-11-24 | 【工程A 完了】test-engineer が棚卸し（docs/07_test/棚卸し結果.md、計画書 v0.2）。TC の区分を確定（単体 既58・補2、結合 既49・補3。補は推定17件から5件に）。ベースライン：pnpm test 1,914件合格・8件省略、DB 試験 1,140件（対象外84）。失敗：F-1 settings-bulk の版の固定値99（試験の不具合）、F-2 負荷に敏感な3件（単独では合格）。F-3 lint は解消済み。PMO 決定：省略8件は 7b で Linux 実行・合格を条件に了承、工数の見直し（7a 約24〜25人日）を採用。F-1 を BUG-002 として debugger に、工程B（カバレッジ）を test-engineer に並列で依頼 | test-engineer / PMO |
+| 2026-11-24 | 【判断】接続元 IP ごとの回数制限（1分600回・認証20回）は、発注者の指示「stg で測ってから決める」により、7b で「1つの出口 IP から20名分」を stg で測り、その結果で上限を見直すかを決める。それまで製品コードは変えない | 発注者 / PMO |
+| 2026-11-24 | 【BUG-001 関連】frontend が useStatuses().colorOf を useCallback に（parts.tsx。tagOf も安定）。試験3件を追加。web の全件の通しでは SCR-15・SCR-11 の4件が並行作業の負荷で時間切れ、単独の再実行で76件合格（全件は作業が落ち着いた後に PMO が再実行）。BUG-001 と合わせて code-reviewer にレビューを依頼 | frontend-developer / PMO |
+| 2026-11-24 | 【レビュー】BUG-001 と colorOf の修正のコードレビューは合格（Critical・Major 0、Minor 3：RVT-001 不具合票の記述が古い・RVT-002 refresh() の試験なし・RVT-003 編集中の readonly 切り替えで棒が戻らない、Nit 3、Info 2）。RVT-001・002・004・005 を frontend に、RVT-003・007 の設計判断を system-architect に並列で依頼。RVT-006（E2E の Esc の試験）は工程E の後に qa-engineer へ | code-reviewer / PMO |
+| 2026-11-24 | 【判断】system-architect が RVT-003・007 の案を詳細設計_画面.md v0.18（7.8.5・16章-13）に記載。PMO が両方とも推奨の案B に確定（要件の範囲内の画面の細部のため発注者の判断は不要）：①閲覧のみへ変わったら棒を元に戻し通知、②Enter の通知は保存の結果の1つにまとめ「確定しました」はやめる。工数 0.75日以内。frontend の RVT-001・002 の修正の後に実装を依頼 | system-architect / PMO |
+| 2026-11-24 | 【差し戻し対応】frontend が RVT-001・002・004・005 を完了（不具合票の記述を修正、refresh() を確かめる試験2件〔効果を消すと①が落ちることを確認〕、コメントの整理）。ガント関連の単体・型・lint・整形 合格。続けて案B（RVT-003・007、設計 16章-13）の実装を同じ frontend に依頼 | frontend-developer / PMO |
+| 2026-11-24 | 【BUG-002 修正】debugger が settings-bulk.db.test の版の固定値99を「今の版+1」に（同型の settings.db.test 2か所も）。製品は設計どおり。settings-bulk は5回連続合格、api の lint・型・整形 合格。DB 試験全件は並行作業の高負荷で32件が時間切れ（版の不一致の失敗はなし）。別の事象：resetSettings が溜まった全行（区分521・状態812）を更新し、負荷時に準備処理が10秒を超える。PMO 決定：準備処理は変えず、全件の通し直しの前に koutei_test を作り直す（計画書 8.3）。web・DB の全件の通しは作業が落ち着いた後に PMO が実施 | debugger / PMO |
+| 2026-11-24 | 【案B の実装】frontend が RVT-003・007 を実装（閲覧のみに変わったら cancelEdit で元の日付へ戻し通知、Enter の通知は保存の結果1つに・変えていなければ「日程は変わっていません。」、「確定しました。」を削除、部品の key に readonly を追加）。試験を追加し修正前に44件中6件が落ちることを確認。ガント関連 44件・Scr08 20件・型・lint・整形 合格。code-reviewer に再レビューを依頼。工程E の後に qa-engineer へ：RVT-006、TC-238 の62行のコメント、閲覧のみの実ブラウザ確認 | frontend-developer / PMO |
+| 2026-11-24 | 【再レビュー】案B と RVT の対応の再レビューは合格（RVT-001〜005・007 解消、案B は 16章-13 と一致、単体 67件合格。新規 Minor 3：RVT-009 不具合票が古い・RVT-010 key の作り直しで焦点が body へ・RVT-011 作り直し時の focusout、Nit 2、Info 1）。RVT-009・012・013 を frontend に依頼。RVT-006・010・011 と TC-238 の62行のコメントは工程F0 で qa-engineer が実ブラウザで確認（key から readonly を外せるか） | code-reviewer / PMO |
+| 2026-11-24 | 【差し戻し対応】frontend が RVT-009（不具合票を案B 後の状態に）・RVT-012（意味のない確認を削除）・RVT-013（コメントの整理）を完了。ガント関連 44件・型・lint・整形 合格。残り：工程F0 で RVT-006・010・011 と TC-238 の62行のコメント | frontend-developer / PMO |
+| 2026-11-24 | 【中断・再開】利用上限で工程E（qa-engineer）と工程B（test-engineer）が途中で止まった。上限の解除後、止まったところから再開を依頼 | PMO |
+| 2026-11-24 | 【工程B 完了】test-engineer が @vitest/coverage-v8 5.1.0 を追加し、各パッケージに test:coverage（docs/07_test/カバレッジ結果_7a.md、計画書 v0.3、7a 24.5人日・合計 34.5人日）。行／分岐（DB 試験なし）：shared 99.1／95.0、web 91.6／81.1、api 39.0／38.3（DB 込みで再判定）、infra 88.6／74.6。AC-2 は ③〜⑥ 達成、⑦ 82.2% 未達、①②⑧ は保留。PMO 決定：AC-2 は項目全体で判定、起動の入口は単体の対象外（E2E で確認）。工程C（koutei_test を作り直して DB 込みの計測、優先 A と補5件の補強）を同じ test-engineer に依頼 | test-engineer / PMO |
+| 2026-11-24 | 【工程C】test-engineer が補5件（TC-018・026・118・126・158）と優先 A の穴埋め、TodayLine を追加（製品コードは不変、追加分は全件合格）。DB 込みの合算：api 98.3／90.7、web 92.2／81.9、shared 99.3／96.1 で AC-1 達成。AC-2 は8項目すべて達成（⑧ 87.0% は余裕小）。起動の入口は計測から除外。DB 試験 1,149件中 3件不合格（前の試験の残り・準備処理の時間切れ・混雑の応答時間。作り直しで切り分け）。koutei_test の作り直しは権限の自動判定で拒否されたため、発注者に実行を依頼。PMO 決定：ファイル単位で85%未満の4件は理由つきで対象外として了承 | test-engineer / PMO |
+| 2026-11-24 | 【koutei_test】発注者が recreate-koutei-test.ps1 で koutei_test を作り直した（koutei_test のみ。ロール・パスワードは不変）。test-engineer に不合格3件と DB 試験全件の再実行を依頼 | 発注者 / PMO |
+| 2026-11-24 | 【koutei_test】test-engineer の確認で作り直しが反映されていなかった（schema.db.test で区分が4つ、試験の行が残る）。DB は変更せず停止。発注者にスクリプトの出力の確認と再実行を依頼 | test-engineer / PMO |
+| 2026-11-24 | 【DB 試験】再実行で koutei_test の作り直しを確認（空→マイグレーション適用、区分3・状態5）。DB 試験全件 1,149件（合格 1,065・対象外84・不合格0、約241秒）。前回の不合格3件は解消。カバレッジは変わらず AC-1・AC-2 達成。ファイル単位で85%未満の4件は PMO が理由つきで対象外として了承済み。**工程C 完了** | test-engineer / PMO |
+| 2026-11-24 | 【工程E 完了】qa-engineer が TC-201〜223・225・227・228 を実装し Chrome・Edge とも合格（docs/07_test/E2E結果_7a.md）。TC-222 の反映 20〜21秒（目標60秒）、TC-223 は予告 約54.9分・失効 約60.0分で同期でも延びない。BUG なし。保留：TC-224（実機）・TC-226（実 Excel）・TC-227 の初見5名。観察：自動操作の速い連続入力で一覧の絞り込みが前の値に戻ることが2回（1.5秒空けると正常）。件数の記載（25件）を確認中。続けて工程F0（RVT-006・010・011）と工程F（TC-231〜246）を同じ qa-engineer に依頼 | qa-engineer / PMO |
+| 2026-11-24 | 【工程F0・F 完了】qa-engineer が RVT-006（Esc・Tab の試験、62行のコメント）を完了。実ブラウザで RVT-010・011 が再現（今の key だと通知が「取り消しました。」になり焦点が body へ）。key から readonly・phone を外した版では仕様どおり。工程F：TC-231〜246 は合格14・保留2（TC-234 スクリーンリーダー、TC-245 スマホ実機。報告の「16」は誤り）、TC-241 の Excel での確認は保留。BUG なし。件数を26件に訂正（工程E）。PMO 決定：key から readonly を外す（phone は frontend が確かめてから）、TC-241 の Excel 確認は保留のまま検収へ。frontend に依頼 | qa-engineer / PMO |
+| 2026-11-24 | 【RVT-010・011 修正】frontend が部品の key を String(hideDone) に（readonly・phone を外す。SVAR は props の変化で内部を初期化し直すため。ソースを読んで判断）。RVT-003 の試験に同じ棒が残る・焦点が残る・「取り消しました。」が出ないを追加し、元の key で落ちることを確認。ガント 47件・Scr08 20件・型・lint・整形 合格。qa-engineer に E2E の再実行と 375px の見え方の確認を依頼 | frontend-developer / PMO |
+| 2026-11-24 | 【BUG-001 の再確認】qa-engineer が key 変更後の版を実ブラウザで確認。(a) phone への切り替えで棒が戻り仕様の通知・焦点は棒に残る（RVT-010・011 解消）、(b) 予告の［続ける］はダイアログが焦点を取るため「取り消しました。」（設計どおり）。375px と PC の行き来4回で崩れなし（docs/07_test/img/）。ガント関連 E2E 22本合格。工程F の件数を合格14・保留2に訂正。PMO が全件の通し直しを開始 | qa-engineer / PMO |
+| 2026-11-24 | 【全件の通し直し】PMO が実行：format・lint・typecheck（e2e・perf 含む）・build 合格、単体 infra 332（7省略）・shared 285・api 545・web 840（1省略）合格。DB 試験 1,149件中1件失敗（schema.db.test の匿名化ユーザーの表示名が UUID 先頭4文字で一意制約に当たる）。全件の後の単独実行で初期データ（0005）の試験も失敗（溜まった行に依存）。どちらも試験側の問題として BUG-003 を debugger に依頼 | PMO |
+| 2026-11-24 | 【BUG-003 修正】debugger が schema.db.test の不安定さを修正（匿名化済みの表示名が製品の連番「匿名化済み-0001」と一致する場合があった→UUID 全体に、初期データの検査を 0005 の行に絞る。同型の commands・purge・views の DB 試験も修正）。製品は設計どおり。schema 単独3回・DB 全件2回連続で不合格0。コミット前の確認：秘密のファイルは git 管理外、パスワードらしき値は試験用の固定値のみ。コミットの前にテストの仕組みのレビュー・監査をするか発注者に確認中 | debugger / PMO |
+| 2026-11-24 | 【レビュー依頼】発注者の指示「レビュー・監査してから」で、テスト工程 7a の変更（E2E・負荷試験の仕組み、カバレッジの設定、補強した試験、BUG-002・003 の試験の修正、ガントの key）を code-reviewer と security-auditor に並列で依頼 | 発注者 / PMO |
+| 2026-11-24 | 【セキュリティ監査】テスト工程 7a の変更の監査は合格（Critical・High・Medium 0、Low 5：SECT-001 perf のトリガーの止め戻しがトランザクション外・SECT-002 E2E の接続先ホストの制限なし・SECT-003 トレースに試験用の秘密・SECT-004 試験が docs へ直接画像を書く・SECT-005 診断の計画の抜け、Info 3。pnpm audit --prod 0件、新しい依存による増加なし）。記録は PMO が保存（docs/05_review/レビュー記録_テスト工程7a_セキュリティ.md）。コードレビューを待つ | security-auditor / PMO |
+| 2026-11-24 | 【コードレビュー】テスト工程 7a の変更は条件付き合格（Critical 0・Major 3：RVT7-001 E2E の beforeEach が最初の spec にしか効かない・RVT7-002 TC-213 のドラッグを確かめていない・RVT7-003 tasks-transitions.db が状態の全件5に依存。Minor 16・Nit 6・Info 3）。記録は PMO が保存。差し戻し（1回目）：qa-engineer に E2E・perf の分と SECT-001〜005・008 を、test-engineer に単体・DB 試験・カバレッジの分を並列で依頼 | code-reviewer / PMO |
+| 2026-11-24 | 【差し戻し対応】test-engineer が RVT7-003（0005 の行に絞り N×(N−1) 通り。余分な有効の状態を1つ足した koutei_test でも合格を確認、論理削除で戻した）・012・013・017・021・022・024・025 を完了。再計測で AC-1・AC-2 の判定は変わらず（web 行 92.2%）。全件：shared 285・infra 332（7省略）・api 545・web 841（1件は混雑で時間切れ、単独で合格）・DB 1,149（1件不合格）。csv-export.db の「同時3本で429」が単独でも揺れるため、BUG-004 として debugger に依頼（PMO 判断） | test-engineer / PMO |
+| 2026-11-25 | 【BUG-004 修正】debugger が csv-export.db の「同時3本で429」を修正（3本が重なる保証がなかった。tasks のロックで1本目を枠の中で止め、pg_locks で確かめてから2・3本目を送り、2本とも 429・Retry-After を確認。別の利用者は影響しないことも追加）。製品は設計どおり（枠の確認と追加は同期で競合なし）。単独10回合格。DB 全件では csv-imports.db の2件が失敗（同時確定の409＝同じ型の競り合い、IMPORT_STALE＝混雑の時間切れ）。BUG-005 として同じ debugger に依頼 | debugger / PMO |
+| 2026-11-25 | 【BUG-005 修正】debugger が csv-imports.db の「確定中の別の確定は409」を修正（1本目が専用のロックを取る前に2本目が先に取ることがあった。書き込みのロックで1本目を止め pg_locks で確かめてから2本目）。製品の排他は設計どおり（ADR-005・RV5-004）。単独10回・DB 全件2回で失敗0。PMO 決定：同じ型の1288行の試験も同じ方法で直す、IMPORT_STALE の時間切れは案3（DB 試験を E2E と同時に流さない運用を明記） | debugger / PMO |
+| 2026-11-25 | 【差し戻し対応】qa-engineer が RVT7-001（auto fixture。2本目以降のファイルでも動くことを確認）・RVT7-002（TC-213 を expect.poll に、ドラッグを外すと不合格を確認）・Minor/Nit・SECT-001〜005・008 を完了。ルートの lint・typecheck に tests を含めた（lint の11件も修正）。E2E：Chrome 65本中63合格・対象外1（失敗2は待ち時間を直して合格）、Edge 23本合格。新規 BUG-006（Medium）：プロジェクトの選択が約50件で画面を超えスクロールできない。frontend-developer に依頼 | qa-engineer / PMO |
+| 2026-11-25 | 【BUG-006 修正】frontend が AppShell の ProjectPicker の一覧に高さの上限（min(50vh, 360px)）とスクロールを付けた（［アーカイブを含む］［選択を解除］は外に残す）。50件・200件の単体試験を追加し、指定を外すと落ちることを確認。型・lint・整形 合格。E2E の確認（test.fail を外す、スマホ幅）は、DB 試験と同時に流さない決まりのため、debugger の作業の後に qa-engineer へ | frontend-developer / PMO |
+| 2026-11-25 | 【BUG-005 追加】debugger が csv-imports.db の「同時に2本（別の管理者・別の取り込み）」も同じ方法で修正（共通の関数 withWriteLockHeld・untilCommitHoldsLockAndWaits）。「DB 試験は E2E・性能試験と同時に流さない」を BUG-005.md と実装メモ 6.1 に明記。単独10回・DB 全件で失敗0。qa-engineer に BUG-006 の E2E 確認を依頼 | debugger / PMO |
+| 2026-11-25 | 【BUG-006 再テスト】qa-engineer が TC-240 補の test.fail を外し Chrome・Edge で合格（55件、マウス・Tab で最後の項目に届く）。1280×720・1280×600・375×812 で枠が収まる（画像は tests/e2e/.output/picker/）。関連 E2E 15本合格。BUG-006 は再テスト済。code-reviewer に再レビュー、security-auditor に再監査を並列で依頼 | qa-engineer / PMO |
+| 2026-11-25 | 【中断・再開】利用上限で再レビュー（code-reviewer）と再監査（security-auditor）が途中で止まった。上限の解除後、止まったところから再開を依頼 | PMO |
+| 2026-11-25 | 【再監査】security-auditor の再監査は合格（SECT-001〜005・008 解消、Info の SECT-006・007 は残り、新規 Low 1：SECT-009 psql に PGHOSTADDR が渡りうる、Info 1：SECT-010 IPv6 の角かっこ）。記録は PMO が保存。再レビューを待つ | security-auditor / PMO |
+| 2026-11-25 | 【再レビュー】code-reviewer の再レビューは合格（Critical・Major 0。RVT7-001〜003 解消、RVT7-015 は一部：NG でも終了コード0→RVT7-029。新規 Minor 3：RVT7-029・030 pg_locks を DB・利用者で絞っていない・031 待ちの上限が lock_timeout 3秒と結びつかない、Nit 4、Info 3）。再監査も合格。**レビューのゲートを通過**。コミットの承認待ち | code-reviewer / PMO |

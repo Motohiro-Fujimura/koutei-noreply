@@ -16,3 +16,16 @@ spikes
 
 # CDK の合成の出力（infra/cdk の pnpm infra:synth。git 管理外）
 cdk.out
+
+# E2E の実行結果・試験用データ（git 管理外）
+tests/e2e/.output
+tests/e2e/.state
+
+# 負荷試験（tests/perf）：認証用の鍵・投入結果・計測結果（git 管理外）
+tests/perf/.env.perf
+tests/perf/.state
+tests/perf/.output
+
+# DB 試験のカバレッジの出力（git 管理外）
+coverage-db
+tests/e2e/.env.e2e

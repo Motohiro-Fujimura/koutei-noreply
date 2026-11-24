@@ -1,6 +1,6 @@
 import { Badge, Button, Menu, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { stateColor } from '../../lib/stateColor';
 import { messages } from '../../messages';
 import { settingsQuery } from '../settings/api';
@@ -20,10 +20,14 @@ export function useStatuses() {
     () => [...(query.data?.statuses ?? [])].sort((a, b) => a.sortOrder - b.sortOrder),
     [query.data],
   );
-  const colorOf = (id: string) => {
-    const i = statuses.findIndex((s) => s.id === id);
-    return stateColor(i < 0 ? 1 : i + 1, statuses.length || 5);
-  };
+  // 状態の一覧が変わらない限り同じ参照にする（ガントの tasks が描画ごとに作り直されないように。BUG-001 関連）
+  const colorOf = useCallback(
+    (id: string) => {
+      const i = statuses.findIndex((s) => s.id === id);
+      return stateColor(i < 0 ? 1 : i + 1, statuses.length || 5);
+    },
+    [statuses],
+  );
   return { query, statuses, colorOf };
 }
 

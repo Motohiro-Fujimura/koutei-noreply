@@ -38,7 +38,8 @@ beforeAll(async () => {
   const u = await owner.query<{ id: string }>(
     `INSERT INTO users (login_id, display_name, role, password_hash)
      VALUES ($1, $2, 'member', 'x') RETURNING id`,
-    [`pg-${randomUUID().slice(0, 8)}`, `定期${randomUUID().slice(0, 8)}`],
+    // この利用者は消さずに残るため、UUID 全体で一意にする（BUG-003）
+    [`pg-${randomUUID()}`, `定期${randomUUID()}`],
   );
   userId = u.rows[0]?.id as string;
 });

@@ -42,7 +42,7 @@ function setup(tasks: ITask[], opts: { readonly?: boolean } = {}) {
   const onEditing = vi.fn();
   const onOpen = vi.fn();
   const dispose = installBarA11y(api, host, {
-    readonly: opts.readonly ?? false,
+    readonly: () => opts.readonly ?? false,
     announce,
     onEditing,
     onOpen,
@@ -92,10 +92,12 @@ describe('Space → 矢印 → Enter／Esc', () => {
     expect(first?.inProgress).toBe(true);
     expect(first?.task.start).toEqual(parseDate('2026-12-04'));
     expect(first?.task.end).toEqual(parseDate('2026-12-09'));
+    const before = announce.mock.calls.length;
     press('a', 'Enter');
     const last = updates(exec).at(-1);
     expect(last?.inProgress).toBe(false);
-    expect(announce).toHaveBeenLastCalledWith(m.edit.confirmed);
+    // 日付を変えたときは Enter では通知しない（保存の結果だけを出す。RVT-007）
+    expect(announce.mock.calls.length).toBe(before);
     expect(onEditing).toHaveBeenLastCalledWith(false);
   });
 
@@ -187,5 +189,47 @@ describe('操作できない棒（RV4-007・009）', () => {
     expect(announce).toHaveBeenLastCalledWith(m.edit.startFixed);
     press('a', 'ArrowRight', { shiftKey: true });
     expect(updates(exec)).toHaveLength(1);
+  });
+});
+
+describe('[BUG-001] refresh：データの変更で付け直しても編集は続く', () => {
+  it('編集中に refresh しても ← → と Enter が効き、名札は新しい値になる', () => {
+    const tasks = [task('a')];
+    const { exec, announce, press, bar, dispose } = setup(tasks);
+    press('a', ' ');
+    tasks[0] = { ...tasks[0], text: '名前変更' };
+    dispose.refresh();
+    expect(bar('a').getAttribute('aria-label')).toMatch(/^名前変更。/);
+    press('a', 'ArrowRight');
+    expect(announce).toHaveBeenLastCalledWith('12/04〜12/08（5日間）');
+    press('a', 'Enter');
+    expect(announce).toHaveBeenLastCalledWith('12/04〜12/08（5日間）');
+    expect(updates(exec).at(-1)).toMatchObject({ id: 'a', inProgress: false });
+    dispose();
+  });
+
+  it('日付を変えずに Enter を押すと「日程は変わっていません。」を出し、部品へは何も送らない（RVT-007）', () => {
+    const { press, exec, announce, onEditing } = setup([task('a')]);
+    press('a', ' ');
+    press('a', 'Enter');
+    expect(announce).toHaveBeenLastCalledWith(m.edit.unchanged);
+    expect(updates(exec)).toHaveLength(0);
+    expect(onEditing).toHaveBeenLastCalledWith(false);
+  });
+
+  it('cancelEdit は編集中なら元の日付へ戻して通知し、例外でも保留を解く。編集していなければ何もしない（RVT-003）', async () => {
+    const { press, exec, announce, onEditing, dispose } = setup([task('a')]);
+    dispose.cancelEdit('x');
+    expect(announce).not.toHaveBeenCalled();
+    press('a', ' ');
+    press('a', 'ArrowRight');
+    exec.mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    dispose.cancelEdit(m.edit.cancelledReadonly);
+    expect(announce).toHaveBeenLastCalledWith(m.edit.cancelledReadonly);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(onEditing).toHaveBeenLastCalledWith(false);
+    dispose();
   });
 });

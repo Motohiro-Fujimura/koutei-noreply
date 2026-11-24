@@ -4,6 +4,7 @@
  * ほかの試験の行が混ざらないよう、基本は `projectId` で自分のプロジェクトに絞って確かめる。
  * 範囲（メンバーのプロジェクトだけ）の試験は、絞らずに「自分の行が含まれる・含まれない」で確かめる。
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addDaysToDateOnly, todayInJst } from '@app/shared';
 import { createTestApp, type TestApp } from '../test-support/db-app.js';
@@ -138,7 +139,8 @@ describe('#42 GET /views/gantt', () => {
   });
 
   it('プロジェクトは名前順（日本語の照合順序）。複数プロジェクトの工程は、その並びで返る', async () => {
-    const tag = Math.random().toString(36).slice(2, 6);
+    // プロジェクトは消さずに残り、名前は一意のため UUID 全体を使う（4 文字だと残った行と重なりうる。BUG-003）
+    const tag = randomUUID();
     const second = await newProject([member], `い-${tag}`);
     const first = await newProject([member], `あ-${tag}`);
     const t1 = await mk(second);

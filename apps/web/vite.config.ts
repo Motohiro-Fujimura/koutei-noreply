@@ -41,5 +41,15 @@ export default defineConfig({
     testTimeout: 15_000,
     // 同じ機械で試験を並列に走らせすぎると jsdom + Mantine が遅くなるため、並列の数を制限する
     maxWorkers: 2,
+    // カバレッジ（7a 工程B。pnpm test:coverage。出力は coverage/ で git 管理外）
+    coverage: {
+      provider: 'v8',
+      reportOnFailure: true,
+      reportsDirectory: './coverage',
+      reporter: ['text-summary', 'json-summary', 'json'],
+      include: ['src/**/*.{ts,tsx}'],
+      // 起動の入口は単体の対象外（E2E・運用の確認で確かめる。PMO 決定 2026-11-24）
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts', 'src/main.tsx', 'src/test/**'],
+    },
   },
 });

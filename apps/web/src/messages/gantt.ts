@@ -41,8 +41,9 @@ export const ganttMessages = {
     start: (name: string, range: string) =>
       `${name}。${range}。編集中。矢印で日付を変えます。Enter で確定、Esc で取り消します。`,
     moved: (range: string) => range,
-    confirmed: '確定しました。',
+    unchanged: '日程は変わっていません。',
     cancelled: '取り消しました。',
+    cancelledReadonly: '閲覧のみに切り替わったため、日程の変更を取り消しました。',
     startUnsetStart: (name: string, end: string) =>
       `${name}。予定開始日が未設定、予定終了日 ${end}。編集中。左右の矢印で終了日を変えます。Enter で確定、Esc で取り消します。`,
     startFixed: '予定開始日が未設定のため、開始日は変えられません。',

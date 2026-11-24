@@ -3,7 +3,7 @@ import { Gantt, Tooltip, Willow, type IApi, type ITask } from '@svar-ui/react-ga
 import '@svar-ui/react-gantt/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { messages } from '../../messages';
-import { barIdOf, barLabel, installBarA11y } from './a11y';
+import { barIdOf, barLabel, installBarA11y, type BarA11yHandle } from './a11y';
 import {
   addDays,
   diffDays,
@@ -282,6 +282,7 @@ export function GanttView({
 
   // 最新の値を、部品の中の処理から読む（部品は初期化の関数を1回しか呼ばないため）
   const latest = useRef({
+    readonly,
     mapped,
     save,
     isArchived,
@@ -294,6 +295,7 @@ export function GanttView({
   });
   useEffect(() => {
     latest.current = {
+      readonly,
       mapped,
       save,
       isArchived,
@@ -312,17 +314,33 @@ export function GanttView({
     committed.current = mapped.committed;
   }, [mapped]);
 
+  // キーボード編集の状態は installBarA11y の中にあるので、データ（mapped）が変わっても、親の再描画で mapped が作り直されても付け直さない（BUG-001）。
+  // readonly も依存に入れない（latest.current から読む）。閲覧のみへの切り替えは、下の cancelEdit の効果で編集を取り消して扱う（RVT-003）
+  const a11y = useRef<BarA11yHandle | null>(null);
   useEffect(() => {
     const host = document.getElementById(hostId);
     if (!api || !host) return undefined;
-    return installBarA11y(api, host, {
-      readonly,
+    const handle = installBarA11y(api, host, {
+      readonly: () => latest.current.readonly,
       announce: (msg) => latest.current.onNotice?.(msg),
       onEditing: (e) => latest.current.onDragging?.(e),
       highlighted: () => latest.current.highlighted ?? new Set<string>(),
       onOpen: (id) => latest.current.onOpen?.(id),
     });
-  }, [api, hostId, readonly, mapped]);
+    a11y.current = handle;
+    return () => {
+      a11y.current = null;
+      handle();
+    };
+  }, [api, hostId]);
+  // 編集中に閲覧のみへ変わったら、Esc と同じく元の日付へ戻して通知する（RVT-003）
+  useEffect(() => {
+    if (readonly) a11y.current?.cancelEdit(m.edit.cancelledReadonly);
+  }, [readonly]);
+  // データが変わったら、名札・色・読み取り専用だけを付け直す（編集の状態は保つ）
+  useEffect(() => {
+    a11y.current?.refresh();
+  }, [mapped]);
 
   // 初めて開いたときは当日へ。表示単位を切り替えたときは、画面中央の日付を保つ（設計 7.8.4）
   const centerRef = useRef<Date | null>(null);
@@ -507,7 +525,10 @@ export function GanttView({
       <Willow fonts={false}>
         <Tooltip content={TipContent}>
           <Gantt
-            key={`${phone}-${hideDone}`}
+            // phone・readonly は key に入れない。SVAR は columns・gridWidth・displayMode・cellWidth・readonly の変化を受けて内部を初期化し直すので、
+            // 部品を作り直さなくても切り替わる。作り直すと、編集中の閲覧のみへの切り替えで棒が取り除かれて焦点が body へ落ち、
+            // 通知も「取り消しました。」になる（RVT-010・011。実ブラウザで確認）
+            key={String(hideDone)}
             tasks={mapped.tasks}
             links={[]}
             taskTypes={TASK_TYPES}

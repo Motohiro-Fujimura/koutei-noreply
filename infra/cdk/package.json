@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "build": "tsc --noEmit",
     "synth:stg": "cdk synth -c env=stg -c allowPlaceholders=true -c buildId=synth-0000000 -q",
     "synth:prod": "cdk synth -c env=prod -c allowPlaceholders=true -c buildId=synth-0000000 -q",

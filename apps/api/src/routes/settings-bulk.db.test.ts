@@ -362,14 +362,14 @@ describe('#66 PUT /settings/categories（一括保存）', () => {
       409,
       'DUPLICATE_VALUE',
     );
-    expectProblem(
-      await putCategories(before.cursor, [
-        { ...(rows[0] as object), version: 99 },
-        ...rows.slice(1),
-      ]),
-      409,
-      'VERSION_CONFLICT',
-    );
+    // 版の違い：今の版から必ず違う値を作る（固定値だと、試験用 DB に累積した版と一致しうる。BUG-002）
+    const first = before.categories[0] as C;
+    const mismatch = await putCategories(before.cursor, [
+      { ...(rows[0] as object), version: first.version + 1 },
+      ...rows.slice(1),
+    ]);
+    expectProblem(mismatch, 409, 'VERSION_CONFLICT');
+    expect(mismatch.body.conflict).toMatchObject({ id: first.id, currentVersion: first.version });
 
     // 使用中の区分は削除できない（アーカイブ中のプロジェクトも数える）
     const proj = await api(t, 'POST', '/projects', admin.l, {

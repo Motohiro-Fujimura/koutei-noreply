@@ -62,8 +62,9 @@ async function user(opts: { role: string; anonymized?: boolean; enrolled?: boole
      VALUES ($1, $2, $3, $4::user_role, $5, 'x', $6, $7, $8)`,
     [
       id,
-      `cli-${id.slice(0, 8)}`,
-      opts.anonymized ? `匿名化済み-${id.slice(0, 4)}` : `cli${id.slice(0, 8)}`,
+      // UUID 全体で一意にする（一部だけだと、試験用 DB に残った匿名化済み-0001 などと重なりうる。BUG-003）
+      `cli-${id}`,
+      opts.anonymized ? `匿名化済み-${id}` : `cli${id}`,
       opts.role,
       !opts.anonymized,
       opts.anonymized ? new Date() : null,
