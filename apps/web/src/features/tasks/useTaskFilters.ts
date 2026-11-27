@@ -21,8 +21,10 @@ export function useTaskFilters(): {
   const raw = parseFilters(params);
   const needProjects = raw.projects.length > 0;
   const needStatuses = raw.status.length > 0;
-  const projects = useQuery({ ...projectsQuery, enabled: needProjects });
-  const settings = useQuery({ ...settingsQuery, enabled: needStatuses });
+  // 使わない一覧には購読もしない（subscribed）。別の部品が取り終えたときに、画面全体（かんばん 500 枚など）が
+  // 描き直されるのを避ける（BUG-008）。URL に条件が入れば購読して取得を待つ
+  const projects = useQuery({ ...projectsQuery, enabled: needProjects, subscribed: needProjects });
+  const settings = useQuery({ ...settingsQuery, enabled: needStatuses, subscribed: needStatuses });
   const settled = (q: { isSuccess: boolean; isError: boolean }) => q.isSuccess || q.isError;
   const ready = (!needProjects || settled(projects)) && (!needStatuses || settled(settings));
   const filters = sanitizeFilters(raw, {

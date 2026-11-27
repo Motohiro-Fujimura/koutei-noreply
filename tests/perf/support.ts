@@ -43,6 +43,45 @@ export function perfDatabaseUrls(): { appUrl: string; ownerUrl: string } {
   return urls;
 }
 
+/**
+ * 負荷の送信先の安全弁（load.ts・render.ts 共通。SECG-004）。
+ *  - ループバック（127.0.0.1・localhost・[::1]）は通す。
+ *  - それ以外は ①--allow-remote=<同じホスト名> が要り、②ホスト名が stg・staging・perf・test を表す（区切りの前後で一致）こと、
+ *    ③本番を表す名前（prod・production・infra の仮の本番ドメイン）や、環境変数 PERF_DENY_HOSTS（カンマ区切りの FQDN。
+ *    本番の FQDN が決まったら設定）に当たらないこと。本番の FQDN が stg の名前を含まない限り、--allow-remote に本番を渡しても止まる。
+ *  - 3000・3100・5173・5273 のポートは拒否（開発・E2E 用）。
+ */
+export function assertSafeTarget(target: URL, allowRemote: string | undefined): void {
+  const host = target.hostname;
+  if (FORBIDDEN_PORTS.includes(Number(target.port))) {
+    throw new Error(`ポート ${target.port} は開発・E2E 用です。負荷はかけられません`);
+  }
+  if (['127.0.0.1', 'localhost', '[::1]'].includes(host)) return;
+  const denied = [
+    'koutei.example.invalid',
+    ...(process.env['PERF_DENY_HOSTS'] ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter((h) => h !== ''),
+  ];
+  if (denied.includes(host.toLowerCase()) || /(^|[.-])(prod|production)([.-]|$)/i.test(host)) {
+    throw new Error(
+      `送信先 ${host} は本番を表す名前です。負荷はかけられません（本番には使わない）`,
+    );
+  }
+  if (allowRemote !== host) {
+    throw new Error(
+      `送信先 ${host} は手元の検証環境ではありません。stg などへの正式測定は --allow-remote=${host} を付け、` +
+        '環境の管理者の許可を得てから実行してください（本番には使わない）',
+    );
+  }
+  if (!/(^|[.-])(stg|staging|perf|test)([.-]|$)/i.test(host)) {
+    throw new Error(
+      `送信先 ${host} は stg・staging・perf・test を表す名前ではないため、本番の可能性があるものとして止めました。stg の FQDN には stg を含めてください`,
+    );
+  }
+}
+
 // ---- 決定的な乱数（mulberry32）。同じ種なら同じデータになる ----
 
 export interface Rng {

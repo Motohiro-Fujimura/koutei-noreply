@@ -8,6 +8,7 @@ NFR-001〜004（TC-301〜304）の測定の道具。**今は準備だけ**で、
 | `seed.ts`                     | `koutei_perf` に前提規模のデータを入れる（決定的な乱数）                                               |
 | `serve.ts`                    | `koutei_perf` に接続した API を別ポート（既定 3200）で起動                                             |
 | `load.ts`                     | 負荷の生成と計測（Node 標準の `fetch` だけ。新しい依存なし）                                           |
+| `render.ts`                   | 表示完了の計測（実ブラウザ。描画を含む。playwright-core）                                              |
 | `support.ts`                  | 接続先の安全弁・乱数・パーセンタイル・TOTP                                                             |
 | `.env.perf` `.state/` `.output/` | 鍵・投入結果（パスワード等）・計測結果。**git 管理外**                                              |
 
@@ -21,6 +22,16 @@ pnpm perf:load --scenario=smoke
 pnpm perf:load --scenario=mixed --vus=20 --iterations=100 --label=nfr001-002
 ```
 
+- 終了コード：0＝全操作が目標内（判定 OK）、1＝NG が 1 件でもある、または実行自体の失敗。NG には、p95 の超過のほか、**p95 で判定する操作（保存・カード移動・ガントのドラッグ・各画面）の 503 以外の誤り（409・その他の 4xx・5xx・通信の失敗）が 1 件でもあること**を含む。503 だけなら p95（503 は目標超過の値として入れる）で判定し、「OK（503 あり）」と件数を表示する（stg の定常状態で 1 件でも出たら PMO へ報告）。
+- 同時更新（NFR-022・TC-322）：`pnpm perf:load --scenario=conflict --vus=20 --attempts=1000`。同じ 5 件（`--hot`）のタスクへ 20 名が同時に更新し、200（反映）か 409 VERSION_CONFLICT（通知）かを数え、終了後に版の連続とメモを確かめる。黙って失われた更新が 1 件でもあれば終了コード 1。データが変わるので終わったら再投入。
+- 列の振り直し（SEC-082）：`--scenario=reorder --moves=1000`。1 つの列で 2 枚のカードを同じすき間へ交互に移動し、順序キーが 64 文字を超える振り直しの所要と、その間の他の利用者の保存（reorder-probe-write）への影響を見る。データが変わるので終わったら再投入。
+- かんばんの全件返却（SEC-083）：`--scenario=kanban-all --vus=20`。絞り込みなしの `GET /views/kanban`（管理者 5 回、担当者 20 名同時 3 巡）。JSON に応答の最大バイト数（bytesMax）を出す。
+- **NFR-002（TC-302。テスト計画書 4.4.1・4.4.3）**：`pnpm perf:load --scenario=mixed --profile=standard --label=nfr002`。20 名・操作の間隔 平均 5 秒・1 人目から 3 秒ずつ＋0〜5 秒で開始をずらし、最後の 1 人の開始から 30 秒後を定常状態として、各操作が 100 回そろうまで続ける。503 は再送せず、p95 に 1 秒超（実際の値の大きいほう）として入れる。操作ごとに 503 の件数を表示し、JSON に残す。暖機の結果は JSON の `warmup` に参考として残る。stg の定常状態で 503 が 1 件でも出たら、件数・時刻・経路（サーバーのログの `service_busy`）を PMO へ報告する。
+- **NFR-001（TC-301。4.4.2。画面の移動で測る）**：2 つのウィンドウで流す。`perf:serve` は `WEB_DIST_DIR=<apps/web/dist>` 付きで起動しておく（画面の本番ビルド）。
+  1. 背景：`pnpm perf:load --scenario=background --profile=standard --duration-s=2400 --label=bg`（20 名。2,400 秒は計測が終わるまでの長さの目安。nav 400 回＋cold 120 回で約 35〜40 分）。
+  2. すぐに計測：`pnpm --filter @app/api exec tsx ../../tests/perf/render.ts --start-after-s=95 --label=nfr001`（背景の定常状態〔約 92 秒後〕を待って測り始める）。nav＝ログイン後の画面の中の移動（各 100 回。合否。失敗・時間切れは 2,001 ms 以上として p95 に入れる）、cold＝起動を含む（各 30 回。参考）。`--mode=nav|cold|all`・`--iterations`・`--cold-iterations`。
+  3. 終わったら、背景の `perf:load` の結果（各操作の p50・p95・誤り・503）も同じ測定の記録として併記する。
+  - 終点の判定は DOM の印（かんばん：`section.kanban-col[data-card-count]` の和＝500 と各列の最初のカード、ダッシュボード：`.dash-main` と期限一覧の最初の行、一覧：最初の行、ガント：棒 10 本以上）。詳細は render.ts の冒頭。結果に Chrome の版・PC の CPU・メモリを記録する。
 - 型検査：`pnpm typecheck:perf`
 - サーバーのメモリ（NFR-003・CO-29）は、別のウィンドウで `Get-Process node` の `WorkingSet64` を 1 秒ごとに記録して併記する。
 - **3100・5273（E2E）・3000・5173（開発）のポートには送らない**（`load.ts`・`serve.ts` が拒否する）。
@@ -85,3 +96,9 @@ NFR-001 は「表示完了まで」なので、API の応答時間に加えて *
 - **DB の接続数**：製品の既定（`DB_POOL_MAX=10`）のまま。stg の設定が違うときは同じ値で起動する。
 - **localhost の値は合否に使わない**。ALB・Fargate・RDS（db.t4g.small）・TLS を通した stg の値が正式（テスト計画書 判断待ち 10）。ここで取るのは、方法の確認と、明らかな遅さの早期発見。
 - 認証用の鍵・パスワード・TOTP の秘密は乱数で作る試験用の値で、`.env.perf`・`.state/` に置く（git 管理外）。接続先の DB のパスワードは `apps/api/.env` から借りるだけで、表示も保存もしない。
+
+## 5. 送信先の安全弁と、接続元 IP の扱い（SECG-004・SECT-006）
+
+- `load.ts`・`render.ts` は `support.ts` の `assertSafeTarget` を通る：ループバック以外は `--allow-remote=<同じホスト名>` が要り、さらにホスト名が stg・staging・perf・test を表すこと（区切りの前後で一致）を確かめる。prod・production を含む名前、仮の本番ドメイン、環境変数 `PERF_DENY_HOSTS`（カンマ区切りの FQDN。**本番の FQDN が決まったら設定する**）は拒否する。ポート 3000・3100・5173・5273 も拒否する。
+- `X-Forwarded-For`：`load.ts` は API への要求にだけ付ける。`render.ts` はブラウザの文脈の既定のヘッダーとして付けるため、画面が送信先以外の origin へ要求を出していないことを監視し、出していれば警告して終了コード 1 にする。
+- **stg で 429 が出ても、製品の `TRUST_PROXY_HOPS` は上げない**（上げると、接続元 IP の偽装で回数制限を回避できる。stg の正式測定は ALB 経由の実際の接続元で測る。429 が出た場合は件数を PMO へ報告し、回数制限の見直しは製品の変更として判断する）。

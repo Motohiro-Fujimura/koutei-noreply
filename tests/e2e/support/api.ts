@@ -9,6 +9,8 @@ import { WEB_ORIGIN } from './env.js';
 export interface ApiResult<T = unknown> {
   status: number;
   body: T;
+  /** Retry-After ヘッダー（秒）。なければ undefined。 */
+  retryAfterSeconds?: number;
 }
 
 export class Api {
@@ -38,7 +40,12 @@ export class Api {
       ...(body === undefined ? {} : { data: body }),
     });
     const text = await res.text();
-    return { status: res.status(), body: (text ? JSON.parse(text) : null) as T };
+    const ra = Number(res.headers()['retry-after']);
+    return {
+      status: res.status(),
+      body: (text ? JSON.parse(text) : null) as T,
+      ...(Number.isFinite(ra) ? { retryAfterSeconds: ra } : {}),
+    };
   }
 
   /** 成功（2xx）を前提に呼ぶ。 */

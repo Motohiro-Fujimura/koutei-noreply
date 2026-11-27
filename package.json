@@ -24,6 +24,7 @@
     "perf:seed": "pnpm --filter @app/api exec tsx ../../tests/perf/seed.ts",
     "perf:serve": "pnpm --filter @app/api exec tsx ../../tests/perf/serve.ts",
     "perf:load": "pnpm --filter @app/api exec tsx ../../tests/perf/load.ts",
+    "perf:render": "pnpm --filter @app/api exec tsx ../../tests/perf/render.ts",
     "lint:tests": "eslint -c tests/eslint.config.js tests/e2e tests/perf"
   },
   "devDependencies": {

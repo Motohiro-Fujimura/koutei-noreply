@@ -438,7 +438,8 @@ test.describe('[TC-240 補] プロジェクトの選択の件数（BUG-006 の�
       await expect(pop).toBeVisible();
       const boxes = pop.getByRole('checkbox');
       await expect.poll(() => boxes.count()).toBeGreaterThanOrEqual(56); // 一覧の読み込みを待つ（55 件＋［アーカイブを含む］）
-      let total = await boxes.count();
+      // 一覧の件数が落ち着くまで待つ（2 回続けて同じ件数になるまで。1 回目は比べる相手が無いので必ず偽。RVT7-035）
+      let total = -1;
       await expect
         .poll(async () => {
           const n = await boxes.count();
@@ -446,7 +447,7 @@ test.describe('[TC-240 補] プロジェクトの選択の件数（BUG-006 の�
           total = n;
           return stable;
         })
-        .toBe(true); // 一覧の件数が落ち着くまで待つ
+        .toBe(true);
       // 一覧の外にある［アーカイブを含む］（末尾のチェックボックス）と［選択を解除］
       const archivedBox = pop.getByRole('checkbox', {
         name: messages.tasks.context.includeArchived,

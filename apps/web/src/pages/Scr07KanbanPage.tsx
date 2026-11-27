@@ -3,6 +3,7 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
+  MeasuringStrategy,
   PointerSensor,
   useDroppable,
   useSensor,
@@ -12,12 +13,20 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button, Group, Menu, Modal, Progress, Skeleton, Text } from '@mantine/core';
+import { Button, Group, Modal, Progress, Skeleton, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { apiFetch, apiPath } from '../api/client';
 import { isApiError, type ApiError } from '../api/problem';
 import { useSession } from '../api/session';
@@ -26,6 +35,8 @@ import { LoadErrorCard } from '../components/LoadErrorCard';
 import { PageHeading } from '../components/PageHeading';
 import { fetchKanban, fetchTaskTotal, invalidateTaskViews, kanbanKey } from '../features/tasks/api';
 import { FilterLoadNotice } from '../features/tasks/FilterLoadNotice';
+import { CardButton, CardMoreMenu } from '../features/tasks/KanbanCardActions';
+import { VirtualCards, type CardSlot, type RecentCard } from '../features/tasks/KanbanColumnList';
 import { FilterBar } from '../features/tasks/FilterBar';
 import { hasOwnFilters, rangeOrderError } from '../features/tasks/filters';
 import {
@@ -121,6 +132,19 @@ export function KanbanPage() {
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [conflict, setConflict] = useState<{ error: ApiError; operation: string } | null>(null);
   const [picker, setPicker] = useState<KanbanCard | null>(null);
+  /** キーボードでつかんでいるか（列を、つかんだカードが見える位置へスクロールし続けるため） */
+  const [kbDrag, setKbDrag] = useState(false);
+  /** 直前に置いた・取り消した・動かしたカード（仮想化で描画から外さない。7.7.5） */
+  const [recent, setRecent] = useState<RecentCard | null>(null);
+  const recentSeq = useRef(0);
+  const markRecent = useCallback((id: string, focus: boolean, scroll = false) => {
+    recentSeq.current += 1;
+    const seq = recentSeq.current;
+    setRecent((r) => (r?.id === id && !focus && !scroll ? r : { id, focus, scroll, seq }));
+  }, []);
+  const onFocusCard = useCallback((id: string | null) => {
+    setRecent((r) => (r && id !== null && id !== r.id ? null : r));
+  }, []);
   const boardRef = useRef<HTMLDivElement>(null);
   const highlight = useChangeHighlight();
   const cardsRef = useRef<readonly string[]>([]);
@@ -179,6 +203,7 @@ export function KanbanPage() {
     queryClient.setQueryData<KanbanResponse>(key, (prev) =>
       prev ? { ...prev, columns: applyMove(prev.columns, cardId, toCol, toIndex) } : prev,
     );
+    markRecent(cardId, false);
     setBusyIds((s) => new Set(s).add(cardId));
     try {
       const saved = await apiFetch<{ version: number; progress: number }>(
@@ -246,7 +271,10 @@ export function KanbanPage() {
   const moveWithin = (card: KanbanCard, where: 'top' | 'up' | 'down' | 'bottom') => {
     const pos = findCard(columns, card.id);
     const idx = relativeIndex(columns, card.id, where);
-    if (pos && idx !== null) void commitMove(card.id, pos.col, idx);
+    if (pos && idx !== null) {
+      markRecent(card.id, false, true);
+      void commitMove(card.id, pos.col, idx);
+    }
   };
 
   // ---- ドラッグ（dnd-kit） ----
@@ -261,14 +289,18 @@ export function KanbanPage() {
       moved: false,
     };
   };
-  const finishDrag = () => {
+  const finishDrag = (id?: string) => {
     live.current = null;
+    setKbDrag(false);
+    if (id) markRecent(id, true);
     setActiveId(null);
     setPreview(null);
   };
   const onDragStart = (e: DragStartEvent) => {
     const id = String(e.active.id);
     live.current = truth();
+    setKbDrag(e.activatorEvent instanceof KeyboardEvent);
+    setRecent(null);
     spoken.current = speak(live.current, id);
     setActiveId(id);
     setPreview(live.current);
@@ -293,7 +325,7 @@ export function KanbanPage() {
     const id = String(e.active.id);
     const board = live.current;
     if (board) spoken.current = speak(board, id);
-    finishDrag();
+    finishDrag(id);
     if (!e.over || !board) return;
     const pos = findCard(board, id);
     if (pos) void commitMove(id, pos.col, pos.index);
@@ -324,7 +356,11 @@ export function KanbanPage() {
     [],
   );
   const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 6 } });
-  const keyboard = useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates });
+  // キーで動かすときのスクロールは即時にする（滑らかなスクロールを待つと、速く押したキーを取りこぼす。BUG-008 K1）
+  const keyboard = useSensor(KeyboardSensor, {
+    coordinateGetter: keyboardCoordinates,
+    scrollBehavior: 'auto',
+  });
   const sensors = useSensors(pointer, keyboard);
   const noSensors = useSensors();
 
@@ -455,6 +491,7 @@ export function KanbanPage() {
         sensors={dragEnabled ? sensors : noSensors}
         collisionDetection={closestCorners}
         autoScroll
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
         accessibility={{
           announcements,
           screenReaderInstructions: { draggable: m.instructions },
@@ -462,7 +499,7 @@ export function KanbanPage() {
         onDragStart={onDragStart}
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
-        onDragCancel={finishDrag}
+        onDragCancel={() => finishDrag(activeId ?? undefined)}
       >
         <div ref={boardRef} className={phone ? 'kanban-board kanban-snap' : 'kanban-board'}>
           {shown.map((col, ci) => {
@@ -502,118 +539,117 @@ export function KanbanPage() {
                     </Button>
                   ) : null}
                 </h2>
-                <ColumnCards col={col}>
-                  {col.cards.length === 0 ? (
+                {col.cards.length === 0 ? (
+                  <ul className="kanban-cards kanban-cards-empty">
                     <li className="kanban-empty">{m.columnEmpty}</li>
-                  ) : null}
-                  {col.cards.map((card, i) => {
-                    const due = dueOf(card.plannedEndDate, today, soonDays, col.status.isDone);
-                    const movable = canMove(card) && !busyIds.has(card.id);
-                    const archived = isArchivedProject(card.project);
-                    const prev = shown[ci - 1]?.status.name ?? '';
-                    const nextName = shown[ci + 1]?.status.name ?? '';
-                    const archivedReason = archived ? m.archivedReason : undefined;
-                    return (
-                      <SortableCard
-                        key={card.id}
-                        id={card.id}
-                        draggable={dragEnabled && movable}
-                        focusable={dragEnabled && canMove(card)}
-                        color={color}
-                        className={[
-                          due ? (due.kind === 'overdue' ? 'card-overdue' : 'card-soon') : '',
-                          highlight.ids.has(card.id) ? 'card-changed' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        ariaLabel={m.cardLabel(card.name, col.status.name, card.project.name)}
-                      >
-                        <CardBody card={card} color={color} today={today} due={due} />
-                        <div className="kanban-actions">
-                          {writableRole ? (
-                            <Button
-                              size={phone ? 'md' : 'compact-sm'}
-                              variant="default"
-                              aria-label={m.back(card.name, prev)}
-                              disabled={first || !movable}
-                              title={archivedReason}
-                              onClick={() => stepColumn(card, -1)}
+                  </ul>
+                ) : (
+                  <VirtualCards
+                    cards={col.cards}
+                    confirmedCount={columns[ci]?.cards.length ?? 0}
+                    dragging={activeId !== null}
+                    activeId={activeId}
+                    followActive={kbDrag}
+                    recent={recent}
+                    onFocusCard={onFocusCard}
+                    renderCard={(card, i, slot) => {
+                      const due = dueOf(card.plannedEndDate, today, soonDays, col.status.isDone);
+                      const movable = canMove(card) && !busyIds.has(card.id);
+                      const archived = isArchivedProject(card.project);
+                      const prev = shown[ci - 1]?.status.name ?? '';
+                      const nextName = shown[ci + 1]?.status.name ?? '';
+                      const archivedReason = archived ? m.archivedReason : undefined;
+                      return (
+                        <SortableCard
+                          key={card.id}
+                          slot={slot}
+                          id={card.id}
+                          draggable={dragEnabled && movable}
+                          focusable={dragEnabled && canMove(card)}
+                          color={color}
+                          className={[
+                            due ? (due.kind === 'overdue' ? 'card-overdue' : 'card-soon') : '',
+                            highlight.ids.has(card.id) ? 'card-changed' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          ariaLabel={m.cardLabel(card.name, col.status.name, card.project.name)}
+                        >
+                          <CardBody card={card} color={color} today={today} due={due} />
+                          <div className="kanban-actions">
+                            {writableRole ? (
+                              <CardButton
+                                variant="default"
+                                large={phone}
+                                aria-label={m.back(card.name, prev)}
+                                disabled={first || !movable}
+                                title={archivedReason}
+                                onClick={() => stepColumn(card, -1)}
+                              >
+                                ◀
+                              </CardButton>
+                            ) : null}
+                            <CardButton
+                              variant="subtle"
+                              large={phone}
+                              aria-label={`${writableRole ? m.edit : m.detail}：${card.name}`}
+                              onClick={() => open(card.id)}
                             >
-                              ◀
-                            </Button>
-                          ) : null}
-                          <Button
-                            size={phone ? 'md' : 'compact-sm'}
-                            variant="subtle"
-                            aria-label={`${writableRole ? m.edit : m.detail}：${card.name}`}
-                            onClick={() => open(card.id)}
-                          >
-                            {writableRole ? m.edit : m.detail}
-                          </Button>
-                          {writableRole ? (
-                            <Button
-                              size={phone ? 'md' : 'compact-sm'}
-                              variant="default"
-                              aria-label={m.forward(card.name, nextName)}
-                              disabled={last || !movable}
-                              title={archivedReason}
-                              onClick={() => stepColumn(card, 1)}
-                            >
-                              ▶
-                            </Button>
-                          ) : null}
-                          {writableRole ? (
-                            <Menu withinPortal position="bottom-end" disabled={!movable}>
-                              <Menu.Target>
-                                <Button
-                                  size={phone ? 'md' : 'compact-sm'}
-                                  variant="subtle"
-                                  aria-label={m.more(card.name)}
-                                  disabled={!movable}
-                                >
-                                  ⋮
-                                </Button>
-                              </Menu.Target>
-                              <Menu.Dropdown>
-                                <Menu.Item onClick={() => setPicker(card)}>
-                                  {m.pickStatus}
-                                </Menu.Item>
-                                {!phone ? (
-                                  <>
-                                    <Menu.Item
-                                      disabled={i === 0}
-                                      onClick={() => moveWithin(card, 'top')}
-                                    >
-                                      {m.toTop}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      disabled={i === 0}
-                                      onClick={() => moveWithin(card, 'up')}
-                                    >
-                                      {m.up}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      disabled={i === col.cards.length - 1}
-                                      onClick={() => moveWithin(card, 'down')}
-                                    >
-                                      {m.down}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      disabled={i === col.cards.length - 1}
-                                      onClick={() => moveWithin(card, 'bottom')}
-                                    >
-                                      {m.toBottom}
-                                    </Menu.Item>
-                                  </>
-                                ) : null}
-                              </Menu.Dropdown>
-                            </Menu>
-                          ) : null}
-                        </div>
-                      </SortableCard>
-                    );
-                  })}
-                </ColumnCards>
+                              {writableRole ? m.edit : m.detail}
+                            </CardButton>
+                            {writableRole ? (
+                              <CardButton
+                                variant="default"
+                                large={phone}
+                                aria-label={m.forward(card.name, nextName)}
+                                disabled={last || !movable}
+                                title={archivedReason}
+                                onClick={() => stepColumn(card, 1)}
+                              >
+                                ▶
+                              </CardButton>
+                            ) : null}
+                            {writableRole ? (
+                              <CardMoreMenu
+                                ariaLabel={m.more(card.name)}
+                                large={phone}
+                                disabled={!movable}
+                                onMenuOpenChange={slot.onMenuOpenChange}
+                                items={() => [
+                                  { label: m.pickStatus, onClick: () => setPicker(card) },
+                                  ...(!phone
+                                    ? [
+                                        {
+                                          label: m.toTop,
+                                          disabled: i === 0,
+                                          onClick: () => moveWithin(card, 'top'),
+                                        },
+                                        {
+                                          label: m.up,
+                                          disabled: i === 0,
+                                          onClick: () => moveWithin(card, 'up'),
+                                        },
+                                        {
+                                          label: m.down,
+                                          disabled: i === col.cards.length - 1,
+                                          onClick: () => moveWithin(card, 'down'),
+                                        },
+                                        {
+                                          label: m.toBottom,
+                                          disabled: i === col.cards.length - 1,
+                                          onClick: () => moveWithin(card, 'bottom'),
+                                        },
+                                      ]
+                                    : []),
+                                ]}
+                              />
+                            ) : null}
+                          </div>
+                        </SortableCard>
+                      );
+                    }}
+                  />
+                )}
               </ColumnShell>
             );
           })}
@@ -705,17 +741,10 @@ function ColumnShell({
       className={isOver ? 'kanban-col drag-over' : 'kanban-col'}
       aria-label={ariaLabel}
       data-column={col.status.id}
+      data-card-count={col.cards.length}
     >
       {children}
     </section>
-  );
-}
-
-function ColumnCards({ col, children }: { col: KanbanColumn; children: ReactNode }) {
-  return (
-    <SortableContext items={col.cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
-      <ul className="kanban-cards">{children}</ul>
-    </SortableContext>
   );
 }
 
@@ -725,6 +754,7 @@ function ColumnCards({ col, children }: { col: KanbanColumn; children: ReactNode
  * （`aria-describedby`）と `aria-roledescription` だけを使う。
  */
 function SortableCard({
+  slot,
   id,
   draggable,
   focusable,
@@ -733,6 +763,7 @@ function SortableCard({
   ariaLabel,
   children,
 }: {
+  slot: CardSlot;
   id: string;
   draggable: boolean;
   focusable: boolean;
@@ -750,17 +781,27 @@ function SortableCard({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !draggable });
+  const { measure } = slot;
+  const ref = useCallback(
+    (el: HTMLLIElement | null) => {
+      setNodeRef(el);
+      setActivatorNodeRef(el);
+      measure(el);
+    },
+    [setNodeRef, setActivatorNodeRef, measure],
+  );
   const style: CSSProperties = {
+    top: slot.top,
     background: color.bg,
     transform: CSS.Transform.toString(transform),
     transition,
   };
   return (
     <li
-      ref={(el) => {
-        setNodeRef(el);
-        setActivatorNodeRef(el);
-      }}
+      ref={ref}
+      data-index={slot.index}
+      aria-setsize={slot.setSize}
+      aria-posinset={slot.index + 1}
       className={['kanban-card', className, isDragging ? 'card-dragging' : '']
         .filter(Boolean)
         .join(' ')}

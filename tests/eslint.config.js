@@ -12,12 +12,6 @@ export default [
     },
   },
   {
-    ignores: [
-      'eslint.config.js',
-      'e2e/.output/**',
-      'e2e/.state/**',
-      'perf/.output/**',
-      'perf/.state/**',
-    ],
+    ignores: ['eslint.config.js', '**/.output/**', '**/.state/**'],
   },
 ];

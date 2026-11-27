@@ -36,16 +36,16 @@ const MAIN_LINKS = [
 /** コンテキストバーを出す画面（SCR-05・06・07・08 だけ。設計 5.1） */
 const CONTEXT_BAR_PATHS = ['/', '/tasks', '/kanban', '/gantt'];
 
-/**
- * プロジェクトの選択（複数選択可。設計 5.1・5.9）。「すべて」＝参照できる全プロジェクト。
- * 既定はアーカイブを除き、「アーカイブを含む」で切り替える。URL の project・archived に持つ。
- */
 /** 選択の一覧の高さの上限（PC は 360px、低い画面・スマートフォンでは画面の半分まで） */
-export const PICKER_LIST_STYLE = {
+const PICKER_LIST_STYLE = {
   maxHeight: 'min(50vh, 360px)',
   overflowY: 'auto',
 } as const;
 
+/**
+ * プロジェクトの選択（複数選択可。設計 5.1・5.9）。「すべて」＝参照できる全プロジェクト。
+ * 既定はアーカイブを除き、「アーカイブを含む」で切り替える。URL の project・archived に持つ。
+ */
 function ProjectPicker() {
   const [params, setParams] = useSearchParams();
   const t = messages.tasks.context;

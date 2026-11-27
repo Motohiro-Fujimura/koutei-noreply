@@ -22,7 +22,9 @@ import {
   REPO_ROOT,
   STATE_FILE,
   e2eDatabaseUrls,
+  hostnameOf,
   parseEnvFile,
+  psqlEnv,
 } from '../support/env.js';
 import { seed } from './seed.js';
 
@@ -54,7 +56,7 @@ function findPsql(): string {
 function recreateDatabase(db: string): void {
   // psql のホスト・ポートは、マイグレーションや初期データと同じ接続文字列から取る（PGHOST と食い違わない。SECT-002）
   const target = new URL(e2eDatabaseUrls(db).ownerUrl);
-  const host = target.hostname.replace(/^[|]$/g, '');
+  const host = hostnameOf(target.href);
   const port = target.port || '5432';
   const superPw =
     process.env['PG_SUPERUSER_PASSWORD'] ??
@@ -90,7 +92,7 @@ GRANT CONNECT ON DATABASE ${db} TO app_user, app_backup, app_ops, app_bootstrap,
       '-v',
       'ON_ERROR_STOP=1',
     ],
-    { input: sql, env: { ...process.env, PGPASSWORD: superPw }, encoding: 'utf8' },
+    { input: sql, env: psqlEnv(process.env, superPw), encoding: 'utf8' },
   );
   if (r.status !== 0) {
     // 接続文字列を使っていないので、標準エラーにパスワードは含まれない

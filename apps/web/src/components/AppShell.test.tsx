@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../messages';
@@ -70,7 +70,7 @@ describe('プロジェクトの選択の件数が多いとき（BUG-006）', () 
       expect(list.style.maxHeight).toBe('min(50vh, 360px)');
       expect(list.style.overflowY).toBe('auto');
       expect(within(list).getAllByRole('checkbox')).toHaveLength(n);
-      document.body.innerHTML = '';
+      cleanup();
       vi.unstubAllGlobals();
     }
   });

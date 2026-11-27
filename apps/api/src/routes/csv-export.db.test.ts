@@ -560,15 +560,22 @@ describe('同じ利用者の出力は同時に 1 本（SEC-098 ①・RV5-011）'
     // 機械の速さ・混雑しだいで 2・3 本目が枠の空いた後に着き、429 が出ないことがあった。
     // tasks を ACCESS EXCLUSIVE でロックすると、枠を取った後の最初のタスクの読み取りで待つ（枠を取る前の認証・
     // プロジェクトの確認は tasks を読まない）。待ちの本数は pg_locks の未取得のロックで数える（時間に頼らない）。
+    // 待ちの上限は経過時間で区切る（RVG-012）。2 回の待ちの合計（4 秒 × 2）が取引の timeout（15 秒）より十分短い。
+    const WAIT_ON_TASKS_LIMIT_MS = 4_000;
     const waitingOnTasks = async (n: number): Promise<void> => {
-      for (let i = 0; i < 500; i++) {
+      const started = Date.now();
+      while (Date.now() - started < WAIT_ON_TASKS_LIMIT_MS) {
         const rows = await t.owner.$queryRaw<{ n: number }[]>`
           SELECT count(*)::int AS n FROM pg_locks
-          WHERE relation = 'tasks'::regclass AND NOT granted`;
+          WHERE locktype = 'relation' AND relation = 'tasks'::regclass AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND pid <> pg_backend_pid()`;
         if ((rows[0]?.n ?? 0) >= n) return;
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      throw new Error(`tasks のロックを待つ要求が ${n} 本にならない`);
+      throw new Error(
+        `tasks のロックを待つ要求が ${n} 本にならない（${WAIT_ON_TASKS_LIMIT_MS}ms 待った。出力が枠を取れていないか、止まっていない）`,
+      );
     };
     let first!: Promise<Awaited<ReturnType<typeof api>>>;
     let otherUser!: Promise<Awaited<ReturnType<typeof api>>>;
@@ -587,7 +594,7 @@ describe('同じ利用者の出力は同時に 1 本（SEC-098 ①・RV5-011）'
         await waitingOnTasks(2);
         return rejected;
       },
-      { timeout: 30_000, maxWait: 5_000 },
+      { timeout: 15_000, maxWait: 5_000 },
     );
     for (const r of limited) {
       expectProblem(r, 429, 'RATE_LIMITED');

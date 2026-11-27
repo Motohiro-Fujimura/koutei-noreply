@@ -5,7 +5,7 @@
 | プロジェクト名 | Web版工程管理システム |
 | 開始日 | 2026-11-13 |
 | 現在フェーズ | 7. テスト（4. 制作は完了） |
-| 最終更新 | 2026-11-24 |
+| 最終更新 | 2026-11-25 |
 
 ## フェーズ状況
 
@@ -17,7 +17,7 @@
 | 4 | 制作 | backend-developer / frontend-developer | 完了 | docs/04_build/実装メモ.md（作業計画）、apps/・packages/ ほか | | 0 | インクリメント0〜7 すべて完了（最新 2341da1） |
 | 5 | レビュー | code-reviewer / security-auditor | 未着手 | | | 0 | |
 | 6 | デバッグ | debugger | 未着手 | | | 0 | |
-| 7 | テスト | test-engineer / qa-engineer | 進行中 | docs/07_test/テスト計画書.md（v0.1＋11.1 決定） | | 0 | stg 未構築。開発環境でできる範囲から |
+| 7 | テスト | test-engineer / qa-engineer | 進行中 | docs/07_test/テスト計画書.md（v0.3）ほか、BUG-001〜006 | | 0 | 7a：工程A〜F 完了（a4b62f4）。残りは工程G（非機能）・H（中間報告）。7b は stg の後 |
 | 8 | 検収 | acceptance-inspector | 未着手 | | | 0 | |
 | 9 | デプロイ | devops-engineer → release-manager | 未着手 | | | 0 | |
 | 10 | 運用 | sre-operator | 未着手 | | | 0 | |
@@ -234,3 +234,32 @@
 | 2026-11-25 | 【中断・再開】利用上限で再レビュー（code-reviewer）と再監査（security-auditor）が途中で止まった。上限の解除後、止まったところから再開を依頼 | PMO |
 | 2026-11-25 | 【再監査】security-auditor の再監査は合格（SECT-001〜005・008 解消、Info の SECT-006・007 は残り、新規 Low 1：SECT-009 psql に PGHOSTADDR が渡りうる、Info 1：SECT-010 IPv6 の角かっこ）。記録は PMO が保存。再レビューを待つ | security-auditor / PMO |
 | 2026-11-25 | 【再レビュー】code-reviewer の再レビューは合格（Critical・Major 0。RVT7-001〜003 解消、RVT7-015 は一部：NG でも終了コード0→RVT7-029。新規 Minor 3：RVT7-029・030 pg_locks を DB・利用者で絞っていない・031 待ちの上限が lock_timeout 3秒と結びつかない、Nit 4、Info 3）。再監査も合格。**レビューのゲートを通過**。コミットの承認待ち | code-reviewer / PMO |
+| 2026-11-25 | 【コミット】発注者の指示「すぐコミットする」で a4b62f4 をコミット（113ファイル。テスト工程 7a の文書・E2E と負荷試験の基盤・カバレッジ・補強の試験・BUG-001〜006）。次は残りの Minor・Low（RVT7-029〜031・SECT-009 ほか）、工程G（非機能）、工程H（7a の中間報告） | PMO |
+| 2026-11-26 | 【再開】a4b62f4 の残りの指摘を3担当に並列で依頼：qa-engineer（RVT7-029・035、SECT-009・010）、test-engineer（RVT7-030〜032 と DB 試験の全件）、frontend-developer（RVT7-033・034）。E2E は DB 試験の後に流す | PMO |
+| 2026-11-27 | 【再開】前のセッションの終了で止まった test-engineer・frontend-developer を再開。発注者の指示「C:側の工程Gを再開」で qa-engineer が工程G（非機能。開発環境の分）に着手。実測は DB 試験の全件の後 | PMO |
+| 2026-11-27 | 【判断】工程G の準備（qa-engineer。非機能結果_7a.md の下書き、TC-310 の spec、conflict シナリオ）を受けて、発注者が「おすすめどおり」と判断：描画を含む表示完了の p95 を測る spec を作る、SEC-082・083 の専用測定を足す、NFR-023 は警告だけのままにし運用手順書で守る | 発注者 / PMO |
+| 2026-11-27 | 【指摘対応】RVT7-030〜032（test-engineer）、RVT7-033・034（frontend-developer）、RVT7-029・035・SECT-009・010（qa-engineer）が対応済。DB 試験の全件 1,149件（合格 1,065・対象外84・失敗0）を2回、web 単体 842件合格・1省略。qa-engineer が E2E の確認と工程G の実測に着手 | PMO |
+| 2026-11-27 | 【工程G 実測】qa-engineer：前回修正の確認・TC-308・310・312・NFR-022・NFR-003 は合格。予備測定で BUG-007（20名の更新で 503 SERVICE_BUSY）・BUG-008（表示完了の p95 がかんばん 3.9秒・ダッシュボード 3.6秒・ガント 2.1秒で NFR-001 の 2秒超え）を起票。ZAP は Docker 未起動で未実施。BUG-008 の原因調査を debugger に依頼 | qa-engineer / PMO |
+| 2026-11-27 | 【BUG-008 調査】debugger：原因は画面の描画（API・DB ではない）。/settings の取得順と不要な購読の2点を直し、かんばん p95 3,289→3,017ms、ダッシュボード 3,174→2,736ms（ともに NG のまま）。content-visibility はドラッグでエラーになり不採用。残りは仮想化など（K1・D1 ほか）。NFR-001 の測り方（M1）と対策の範囲は発注者の判断待ち | debugger / PMO |
+| 2026-11-27 | 【判断】発注者「おすすめどおり」：NFR-001 はログイン後の画面の移動で測る（起動込みは参考）。BUG-008 は K1（かんばんの列ごとの仮想化）・K2（カードの部品を軽く）・D1（ダッシュボードの期限一覧の仮想化）を行う（3.5〜5日）。BUG-007 は製品の待ちの上限は変えず、NFR-002 の試験条件を決めて 7b の stg で測る。system-architect に設計、frontend-developer に K2 を依頼 | 発注者 / PMO |
+| 2026-11-27 | 【設計】system-architect：K1・D1 の設計（詳細設計_画面 v0.19、ADR-012、設計整合性チェック v0.21）、NFR-001・002 の測り方（テスト計画書 v0.4 4.4）。K1 は @tanstack/react-virtual で31枚以上の列だけ仮想化、0.5日の試作で条件を確かめる。工数は開発 4.5〜5.5人日＋qa の工程 G2 2.0人日。PMO 決定：ダッシュボードの期限一覧の列幅の固定（Q-U-08）は採用。発注者の判断待ち：16（NFR-001・002 の表現の改め）、17（NFR-002 の試験条件。それまでは仮の決定） | system-architect / PMO |
+| 2026-11-27 | 【判断】発注者「おすすめどおり」：判断待ち16（要件定義書 NFR-001・002 の測定方法をテスト計画書 4.4.4 の案に改める）・17（NFR-002 の試験条件：20名・平均5秒・開始のずらし・503 は再送せず1秒超）を承認。要件定義書の改訂を requirements-analyst に依頼 | 発注者 / PMO |
+| 2026-11-27 | 【要件改訂】requirements-analyst：要件定義書 v0.6（NFR-001・002 の目標値の文と測定方法をテスト計画書 4.4.4 どおりに。目標値・受入基準・優先度は変えず）。テスト計画書の判断待ち16・17を承認済、11.1 に決定19・20。続けてテスト計画書 v0.5 の整理と NFR-005 の注記の字句修正を依頼。次の要件変更の候補：NFR-002 の「NFR-001 と同じ条件」の読み方 | requirements-analyst / PMO |
+| 2026-11-27 | 【文書整理】テスト計画書 v0.5（承認前の書き方を承認済の形に。入力欄を要件定義書 v0.6・ADR-012 に）、要件定義書 v0.6 に NFR-005 の注記の字句修正 | requirements-analyst / PMO |
+| 2026-11-27 | 【K2 完了】frontend-developer：かんばんのカードの ◀・編集・▶ を普通の button に、⋮ は押した時だけ Menu を作る形に（onMenuOpenChange つき）。かんばん p95 3,525→2,958ms・p50 3,129→2,239ms（NG のまま）。web 単体 851件合格・1省略、E2E 18件合格。続けて K1 の試作（frontend-developer）、D1（別の frontend-developer）、render.ts の測り方の改修と TC-247・248（qa-engineer）を並列で依頼。perf・E2E は K1 の担当だけが流す | frontend-developer / PMO |
+| 2026-11-27 | 【D1 実装】frontend-developer：ダッシュボードの期限一覧を SCR-06 と同じ方式で仮想化（aria-rowcount・aria-rowindex・data-task-id、焦点のある行は描き続ける、colgroup で列幅を固定）。Scr05 の試験 23件合格、typecheck 合格。実測・E2E は未実施。長い状態名が 112〜120px で切れないか ui-ux-designer の目視確認が要る | frontend-developer / PMO |
+| 2026-11-27 | 【G2 準備】qa-engineer：render.ts を画面の移動で測る形（nav 各100回＋参考の cold 各30回、仮想化後の印で判定）に、load.ts に standard の条件（平均5秒・開始のずらし・暖機30秒・503 は再送せず目標超過で数える）と背景負荷を追加、TC-247・248 の spec を新設、TC-215 の行数の数え方を修正。PMO がルートに perf:render を追加。実行は K1 の後 | qa-engineer / PMO |
+| 2026-11-27 | 【K1 実装】frontend-developer：試作の4点（長い列のドラッグで例外なし・↓40回・置いた後の焦点・p95 1.2秒以下）を満たし本実装。かんばん nav p95 754ms（1名・30回）、起動込み 1,357ms。web 単体 862件合格・1省略、E2E 26件合格。所見：↓の120ms 連打で取りこぼし（250ms 以上は可）。qa-engineer に NFR-001・002 の測定と E2E、system-architect に設計の追記を依頼 | frontend-developer / PMO |
+| 2026-11-27 | 【設計追記】system-architect：画面編 v0.20（⋮ で列内を移動した後のスクロール、measuring は Always、↓ の連打の取りこぼしは既知の制約として受け入れ、対策案は KeyboardSensor の即時スクロール）、ADR-012 は案 A で確定、設計整合性チェック v0.22。PMO 決定：対策（0.25人日）は qa の測定の後に行う。テスト計画書の TC-247 ③ は押す間隔 250ms 以上で判定（PMO 追記） | system-architect / PMO |
+| 2026-11-27 | 【G2 再測定】qa-engineer：NFR-001（20名の背景負荷・画面の移動・各100回）の p95 は一覧 811・かんばん 647・ガント 1,102・ダッシュボード 596ms で全 OK（起動込みの参考値も全て 2秒以内）。NFR-002（standard 条件）の p95 は保存 81・カード移動 93・ガントのドラッグ 76ms、503 は 0件で OK。E2E は TC-247・248 を含め Chrome・Edge とも全件合格（TC-310 の spec が認証 API の回数制限 429 に当たった試験側の不備を直して再実施）。↓ 120ms 連打の取りこぼしは約15%、250ms は取りこぼしなし。PMO 決定：BUG-008 は「7a で解消確認・stg（7b）の測定で最終確認」、BUG-007 は「7a では再現せず・stg（7b）で再確認、1件でも出れば待ち上限を見直す」として、どちらも 7b まで開いたままにする。続けて ↓ 連打の対策（frontend-developer）と画面の目視確認（ui-ux-designer）を依頼 | qa-engineer / PMO |
+| 2026-11-27 | 【画面目視】ui-ux-designer（机上の判定）：条件付き合格。かんばんのボタン（K2）は合格（軽微 3件）。ダッシュボードの期限一覧（D1）は重大 1件（UI-001：表の最小幅 900px のため、約 1200px より狭い画面ではページ全体が横にスクロールし、右の枠も潰れる）と、要修正 4件（UI-002〜005：期限と状態の列が切れる、省いた文字を全部読む手段がない、固定した見出しが焦点のある行を隠す）。D1 を作った frontend-developer に修正を依頼した。各画面幅での実機確認が残る。記録は docs/05_review/レビュー記録_画面目視_BUG008.md | ui-ux-designer / PMO |
+| 2026-11-27 | 【D1 指摘修正】frontend-developer：UI-001（重大）・002・003・005〜007 を直した（.dash-main を minmax(0,…) に、1099px 以下は1列、期限の列 176px・状態の列 144px、表の最小幅 960px、scroll-padding-top）。UI-004・008 は一部だけの対応（title で全文を補う）。Scr05 の単体試験 23件合格、typecheck・lint・prettier 合格。E2E と実機の目視はまだ。設計 7.5 の更新と、UI-004・008 の扱いの判断を ui-ux-designer に依頼 | frontend-developer / PMO |
+| 2026-11-27 | 【画面設計の更新と再レビュー】ui-ux-designer：詳細設計_画面 v0.21（7.5 の列幅を実装に合わせた。5.10 に、SCR-05 の期限一覧に限って title で補う例外を追記。Q-U-08 は解決）。UI-004 は PMO 案を承認（7a は title で補い、焦点でも出る名札は 7b まで）。UI-008 は region にせず、端の影を 7b までに入れる。再レビューの結果、重大 0・要修正 0、新しい軽微 2件（UI-013・014）。実機での確認は 7b。PMO がレビュー記録の1行目に紛れていた対応状況を、表へ戻した | ui-ux-designer / PMO |
+| 2026-11-27 | 【↓ 連打の対策】frontend-developer：かんばんの KeyboardSensor に scrollBehavior: 'auto' を渡した（ポインター操作は変えていない）。120ms 間隔で40回押すと41番目まで届いた（変更前は22番目、1回ずつの測定）。web の単体試験 862件合格・1件対象外、typecheck・lint 合格。E2E（Chrome）は TC-231〜233・236・247・248 の7件が合格。未コミットの変更すべてについて、code-reviewer にレビュー、security-auditor に監査を並列で依頼 | frontend-developer / PMO |
+| 2026-11-27 | 【セキュリティ監査】security-auditor：条件付き合格。重大 0・要修正 1（SECG-001：TC-310 が 403 かどうかしか見ておらず、code が FORBIDDEN であることまで確かめていない。NFR-010 の証跡として弱い）・軽微 3（SECG-002〜004）。XSS・秘密情報・依存ライブラリは問題なし。SECT-009・010 は直ったことを確認。api の単体試験 545件・web 862件合格。修正はコードレビューの結果と合わせて依頼する | security-auditor / PMO |
+| 2026-11-27 | 【コードレビュー】code-reviewer：不合格（重大 1・要修正 2・軽微 11）。重大の RVG-001 は、期限一覧で焦点のある行が見える範囲の外にあると、空白の行が足りず表の高さが縮む件（スクロールが跳ぶ・空白に見える）。PMO 決定：RVG-002 は README に揃える（503 以外の誤りが1件でもあれば NG・終了コード 1）。差し戻し（1回目）：RVG-001・014 は D1 の frontend-developer、RVG-003〜006 は K1 の frontend-developer、RVG-002・007〜011・013 と SECG-001〜004 は qa-engineer、RVG-012 は test-engineer。E2E は製品の修正後に qa-engineer がまとめて流し直し、DB 試験とは時間を分ける | code-reviewer / PMO |
+| 2026-11-27 | 【差し戻し1回目の修正完了】RVG-001・014（D1 の frontend-developer：焦点のある行との間に空白の行を入れ、表の高さが getTotalSize と一致）、RVG-003〜006（K1 の frontend-developer：境の規則の試験を追加、menuId の消え方、定数名）、RVG-002・007〜011・013、SECG-001〜004、SECT-006（qa-engineer：TC-310 は code まで確認、負荷試験の道具は 503 以外の誤りで NG、接続先の守り assertSafeTarget）、RVG-012（test-engineer：経過時間で待つ。DB 試験 1,065件合格・失敗 0）。web の単体試験 869件合格。qa-engineer が E2E を Chrome・Edge で全件流し直し、code-reviewer と security-auditor が並行して再レビュー。本番の FQDN が決まったら PERF_DENY_HOSTS に設定する（発注者への申し送り） | 各担当 / PMO |
+| 2026-11-27 | 【再監査】security-auditor：合格（重大 0・要修正 0）。SECG-001〜004・SECT-006 は確認済。新しい軽微 1件（SECG-005：render.ts で、送信先以外への要求を見張る判定が前方一致のため、似た origin を見逃す。origin どうしを比べる形に直す）。SECT-007 は Info のまま、SEC-123 の受け入れ判断に含める。web の単体試験の1件（AppShell の BUG-006）は、E2E と並行して重いときに時間切れになったが、そのファイルだけ流し直すと合格。SECG-005 は、E2E の後に qa-engineer に直してもらう | security-auditor / PMO |
+| 2026-11-27 | 【再レビュー】code-reviewer：合格（重大 0・要修正 0）。RVG-001 は正しく直り、修正を外すと失敗する試験が付いた。残りは軽微 5件（RVG-003 の③：ドラッグ中に境をまたぐ試験がない、RVG-015：試験名の引用符、RVG-016：ドラッグ中の高さ記録の掃除、RVG-017：TC-248 の高さ比較は E2E の結果で判断、RVG-018＝SECG-005 と同じ件）。web の単体試験 1件（Scr06 の sync）が E2E と並行で重いときに時間切れ、単独では合格。PMO がレビュー記録の RVG-001・014 の対応状況を「対応済」に直した。PMO 決定：RVG-003 の③・015・016 は次の作業でまとめて直し、7a のコミットは止めない | code-reviewer / PMO |
+| 2026-11-27 | 【E2E 流し直し】qa-engineer：Chrome は 79件合格・失敗 1・対象外 1、Edge は 78件合格・失敗 2・対象外 1。製品側が原因の失敗はなし。TC-248 の焦点の試験は、行の高さの見込み 37px と実寸 36px の差で、試験側が誤って判定していたので直し、両ブラウザで合格。TC-217（CSV の出力）はダウンロードが取り消される。製品とは関係のない最小の試験でも同じことが起きるので、環境が原因とみる（Chrome の通しでは合格。C: の空き容量は 16GB）。PMO 決定：TC-217 は「環境のため保留」とし、PC を再起動した後、工程H の前に流し直す。RVG-017 は試験の直しで解消した。SECG-005・RVG-018 の修正と、web の単体試験の全件を単独で流す確認を qa-engineer に依頼 | qa-engineer / PMO |
+| 2026-11-27 | 【コミット前の確認】qa-engineer：SECG-005・RVG-018 を直した（render.ts は origin どうしを丸ごと比べる形に）。web の単体試験を単独で全件流し、869件合格・1件スキップ・失敗 0（前に出た時間切れは、E2E と同時に流した負荷が原因と確認）。レビュー・監査とも合格。発注者にコミットの承認を依頼 | qa-engineer / PMO |

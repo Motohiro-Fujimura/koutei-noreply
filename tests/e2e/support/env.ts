@@ -55,6 +55,26 @@ export function parseEnvFile(file: string): Record<string, string> {
   return out;
 }
 
+/** URL のホスト名。IPv6 の角かっこ（[::1]）は外す（SECT-010。以前の正規表現は効いていなかった）。 */
+export function hostnameOf(url: string): string {
+  return new URL(url).hostname.replace(/^\[|\]$/g, '');
+}
+
+/**
+ * psql に渡す環境変数。**PG で始まる変数はすべて外し**（大文字小文字を問わない）、PGPASSWORD だけを入れる（許可の一覧の方式。SECT-009・SECG-002・RVG-013）。
+ * 接続先・認証・TLS を変えうる変数（PGHOST・PGHOSTADDR・PGPORT・PGSERVICE・PGREQUIREAUTH・PGSSLNEGOTIATION など。libpq が今後足すものを含む）が
+ * 呼び出し元の環境から入らないようにする。接続先は -h・-p で明示したものだけ。
+ */
+export function psqlEnv(
+  base: NodeJS.ProcessEnv,
+  password: string,
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(base)) if (!k.toUpperCase().startsWith('PG')) out[k] = v;
+  out['PGPASSWORD'] = password;
+  return out;
+}
+
 export function dbNameOf(url: string): string {
   return new URL(url).pathname.replace(/^\//, '');
 }
@@ -62,7 +82,7 @@ export function dbNameOf(url: string): string {
 /** 接続先の DB 名が E2E 専用であることを確かめる。違えば例外（開発 DB などを誤って使わないための安全弁）。 */
 /** 接続先のホストがこの PC（ループバック）か。それ以外は明示の許可（--allow-remote-db・E2E_ALLOW_REMOTE_DB=1）が要る（SECT-002）。 */
 export function assertLocalHost(url: string): void {
-  const host = new URL(url).hostname.replace(/^[|]$/g, '');
+  const host = hostnameOf(url);
   const local = ['localhost', '127.0.0.1', '::1'].includes(host);
   const allowed =
     process.argv.includes('--allow-remote-db') || process.env['E2E_ALLOW_REMOTE_DB'] === '1';

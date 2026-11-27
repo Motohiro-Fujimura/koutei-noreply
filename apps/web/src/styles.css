@@ -595,13 +595,20 @@ body {
   gap: var(--sp-2);
   border-bottom: 1px solid var(--c-line);
 }
+/* 列の縦スクロールの枠。カードは列ごとに仮想化し（BUG-008 K1・ADR-012）、ul の中で絶対配置する */
+.kanban-scroll {
+  overflow-y: auto;
+  min-height: 56px;
+  flex: 1 1 auto;
+}
 .kanban-cards {
   list-style: none;
   margin: 0;
+  padding: 0;
+  position: relative;
+}
+.kanban-cards.kanban-cards-empty {
   padding: var(--sp-2);
-  overflow-y: auto;
-  display: grid;
-  gap: var(--sp-2);
   min-height: 56px;
 }
 .kanban-empty {
@@ -612,7 +619,10 @@ body {
   color: var(--c-ink-dim);
 }
 .kanban-card {
-  position: relative;
+  position: absolute;
+  left: var(--sp-2);
+  right: var(--sp-2);
+  box-sizing: border-box;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--c-line);
   border-radius: var(--r-sm);
@@ -629,6 +639,9 @@ body {
   border-style: dashed;
 }
 .kanban-card.card-overlay {
+  position: relative;
+  left: auto;
+  right: auto;
   box-shadow: 0 6px 16px rgb(0 0 0 / 25%);
   cursor: grabbing;
 }
@@ -822,12 +835,70 @@ body {
 }
 .dash-main {
   display: grid;
-  grid-template-columns: 3fr 2fr;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: var(--sp-4);
+}
+.dash-main > * {
+  min-width: 0;
+}
+/* 期限一覧（最小 960px）を含む左の枠が狭くなる幅では 1 列にする。表の横スクロールは枠の中で済ませる（UI-001） */
+@media (max-width: 1099px) {
+  .dash-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .dash-due-scroll {
   max-height: 420px;
   overflow: auto;
+  /* scroll-padding-top（固定した見出しの行の高さ）は、行の高さと同じ値を TSX の ROW_HEIGHT から指定する */
+}
+/*
+ * 期限一覧は行を仮想化するので、行の出入りで列幅が揺れないよう列幅を固定する（設計 7.5）。
+ * タスク名の列は「残り」。table-layout: fixed では col の min-width が効かないので、
+ * 名前列が 200px を割らないよう、表の最小幅を「他の列の固定幅 544px＋プロジェクト 20%＋200px」以上にしてある
+ * （960px のとき：プロジェクト 192px・名前 224px）。表が枠より広いときは枠の中で横にスクロールする
+ */
+.dash-due-table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 960px;
+}
+.dash-due-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 省略はセルではなく、リンク・バッジの中の文字で行う（焦点の輪が切れない。状態名が丸ごと消えない） */
+.dash-due-table td a {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.dash-due-table .status-badge {
+  max-width: 100%;
+  min-width: 0;
+}
+.dash-due-table .status-badge bdi {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dash-col-due {
+  width: 176px;
+}
+.dash-col-project {
+  width: 20%;
+}
+.dash-col-end {
+  width: 104px;
+}
+.dash-col-assignee {
+  width: 120px;
+}
+.dash-col-status {
+  width: 144px;
 }
 .dash-project {
   padding: var(--sp-3) 0;
@@ -952,4 +1023,63 @@ body {
 }
 .csv-map-wrap {
   overflow-x: auto;
+}
+
+/* かんばんのカードの操作ボタン（BUG-008 K2）。Mantine の Button（default / subtle・compact-sm / md）と同じ見た目 */
+.kcard-btn {
+  --kb-bg: var(--mantine-color-default);
+  --kb-hover: var(--mantine-color-default-hover);
+  --kb-color: var(--mantine-color-default-color);
+  --kb-bd: 1px solid var(--mantine-color-default-border);
+  --kb-h: 1.625rem;
+  --kb-px: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--kb-h);
+  padding: 0 var(--kb-px);
+  margin: 0;
+  font-family: var(--mantine-font-family);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: var(--mantine-font-weight-medium, 600);
+  line-height: 1;
+  white-space: nowrap;
+  text-align: center;
+  user-select: none;
+  cursor: pointer;
+  vertical-align: middle;
+  border-radius: var(--mantine-radius-default);
+  background: var(--kb-bg);
+  border: var(--kb-bd);
+  color: var(--kb-color);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.kcard-btn-subtle {
+  --kb-bg: transparent;
+  --kb-hover: var(--mantine-primary-color-light-hover);
+  --kb-color: var(--mantine-primary-color-light-color);
+  --kb-bd: 1px solid transparent;
+}
+.kcard-btn-md {
+  --kb-h: 2.625rem;
+  --kb-px: 1.375rem;
+  font-size: var(--mantine-font-size-md);
+}
+@media (hover: hover) {
+  .kcard-btn:hover:not(:disabled) {
+    background: var(--kb-hover);
+  }
+}
+@media (hover: none) {
+  .kcard-btn:active:not(:disabled) {
+    background: var(--kb-hover);
+  }
+}
+.kcard-btn:disabled {
+  cursor: not-allowed;
+  border: 1px solid transparent;
+  color: var(--mantine-color-disabled-color);
+  background: var(--mantine-color-disabled);
 }

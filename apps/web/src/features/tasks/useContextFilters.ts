@@ -22,7 +22,8 @@ export function useContextFilters(params: URLSearchParams): {
 } {
   const raw = parseFilters(params);
   const needProjects = raw.projects.length > 0;
-  const projects = useQuery({ ...projectsQuery, enabled: needProjects });
+  // 条件にプロジェクトが無いときは購読もしない（コンテキストバーが一覧を取り終えたときに、画面全体を描き直さない。BUG-008）
+  const projects = useQuery({ ...projectsQuery, enabled: needProjects, subscribed: needProjects });
   const ready = !needProjects || projects.isSuccess || projects.isError;
   const filters: ContextFilters = {
     projects: validProjectIds(raw.projects, projects.data?.items ?? [], raw.archived),

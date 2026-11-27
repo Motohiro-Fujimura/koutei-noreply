@@ -54,7 +54,9 @@ test.describe('[TC-215] ダッシュボード', () => {
     await expect(
       page.getByRole('heading', { level: 2, name: dash.dueList.title(2) }),
     ).toBeVisible();
-    const dueRows = page.locator('section[aria-labelledby="dash-due-title"] tbody tr');
+    const dueRows = page.locator(
+      'section[aria-labelledby="dash-due-title"] tbody tr[data-task-id]',
+    );
     await expect(dueRows).toHaveCount(2);
     // プロジェクトの進捗率（平均 40）と状態別件数
     const card = page.locator('li.dash-project').filter({ hasText: p.name });

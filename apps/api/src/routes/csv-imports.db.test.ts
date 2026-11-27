@@ -104,17 +104,29 @@ async function withWriteLockHeld<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** ある確定が専用のロックを持ち、書き込みのロックを待っている状態になるまで待つ（pg_locks で確かめる）。 */
+/** 止め具が整うまでの待ちの上限（ミリ秒）。製品の lock_timeout（3 秒）より短くし、1 本目が 503 になる前に見切る（RVT7-031）。 */
+const HOLD_SETUP_LIMIT_MS = 2_000;
+
+/**
+ * ある確定が専用のロックを持ち、書き込みのロックを待っている状態になるまで待つ（pg_locks で確かめる）。
+ * 数えるのは現在の DB の接続のロックだけ（別の DB の同じキーの advisory lock を数えない。RVT7-030）。
+ */
 async function untilCommitHoldsLockAndWaits(): Promise<void> {
-  for (let i = 0; i < 1_000; i++) {
+  const started = Date.now();
+  while (Date.now() - started < HOLD_SETUP_LIMIT_MS) {
     const [st] = await t.owner.$queryRaw<{ holding: number; waiting: number }[]>`
-      SELECT count(*) FILTER (WHERE objid::bigint = ${CSV_COMMIT_LOCK_KEY}::bigint AND granted)::int AS holding,
-             count(*) FILTER (WHERE objid::bigint = ${WRITE_LOCK_KEY}::bigint AND NOT granted)::int AS waiting
-      FROM pg_locks WHERE locktype = 'advisory' AND classid = 0`;
+      SELECT count(*) FILTER (WHERE l.objid::bigint = ${CSV_COMMIT_LOCK_KEY}::bigint AND l.granted)::int AS holding,
+             count(*) FILTER (WHERE l.objid::bigint = ${WRITE_LOCK_KEY}::bigint AND NOT l.granted)::int AS waiting
+      FROM pg_locks l
+      WHERE l.locktype = 'advisory' AND l.classid = 0
+        AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND l.pid <> pg_backend_pid()`;
     if (st !== undefined && st.holding >= 1 && st.waiting >= 1) return;
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
-  throw new Error('確定が専用のロックを持って待つ状態にならない');
+  throw new Error(
+    `止め具が lock_timeout（3 秒）の内に整わなかった（${HOLD_SETUP_LIMIT_MS}ms 待った）。確定の応答が 503 の場合は、混雑で待ちが 3 秒を超えている`,
+  );
 }
 
 async function counts(ownerId: string) {
