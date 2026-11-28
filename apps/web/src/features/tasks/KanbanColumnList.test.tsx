@@ -1,11 +1,14 @@
 import { DndContext } from '@dnd-kit/core';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KANBAN_RENDER_ALL_MAX } from './KanbanColumnList';
 import { VirtualCards, type RecentCard } from './KanbanColumnList';
 import type { KanbanCard } from './types';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const cards = (n: number): KanbanCard[] =>
   Array.from(
@@ -99,14 +102,6 @@ describe('VirtualCards（K1。7.7.5 列の仮想化との両立）', () => {
     expect(target).toHaveFocus();
   });
 
-  it('ドラッグの間は、確定した枚数が変わっても描き方を切り替えない', () => {
-    const { rerender } = render(<Board n={20} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(20);
-    // ドラッグ中に途中の盤が 40 枚になっても（確定は 20 枚）全部描いたまま
-    rerender(<Board n={40} dragging activeId="c0" confirmedCount={20} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(40);
-  });
-
   it('直前に置いたカードは必ず描き、置いた後に焦点がカードの外なら戻す', async () => {
     const { rerender } = render(<Board n={120} />);
     expect(drawn()).not.toContain('c100');
@@ -117,7 +112,7 @@ describe('VirtualCards（K1。7.7.5 列の仮想化との両立）', () => {
     expect(screen.getByLabelText('カード100')).toHaveFocus();
   });
 
-  it('境：${KANBAN_RENDER_ALL_MAX} 枚は全部、${KANBAN_RENDER_ALL_MAX + 1} 枚から省く形に切り替わる', () => {
+  it(`境：${KANBAN_RENDER_ALL_MAX} 枚は全部、${KANBAN_RENDER_ALL_MAX + 1} 枚から省く形に切り替わる`, () => {
     expect(KANBAN_RENDER_ALL_MAX).toBe(30);
     const { rerender } = render(<Board n={30} />);
     expect(screen.getAllByRole('listitem')).toHaveLength(30);
@@ -127,15 +122,24 @@ describe('VirtualCards（K1。7.7.5 列の仮想化との両立）', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(30);
   });
 
-  it('ドラッグの間は、31 枚以上から 30 枚以下になっても省く形のまま。置くと全部描く形に切り替わる', () => {
+  it('ドラッグの間は、確定の枚数が 31 枚以上から 30 枚以下になっても省く形のまま。置くと全部描く形に切り替わる（RVG-003 ③）', () => {
     const { rerender } = render(<Board n={40} />);
     expect(screen.getAllByRole('listitem').length).toBeLessThan(30);
-    // ドラッグ中に途中の盤が 30 枚になっても（確定は 40 枚）切り替えない
-    rerender(<Board n={30} dragging activeId="c0" confirmedCount={40} />);
+    // ドラッグ中に確定の枚数（confirmedCount）が 20 になっても（途中の盤は 40 枚のまま）切り替えない
+    rerender(<Board n={40} dragging activeId="c0" confirmedCount={20} />);
     expect(screen.getAllByRole('listitem').length).toBeLessThan(30);
-    // 置いた後（確定が 30 枚）は全部描く
-    rerender(<Board n={30} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(30);
+    // 置いた後（確定が 20 枚。ドラッグ終了）は全部描く
+    rerender(<Board n={20} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(20);
+  });
+
+  it('ドラッグの間は、確定の枚数が 30 枚以下から 31 枚以上になっても全部描く形のまま（逆向き。RVG-003 ③）', () => {
+    const { rerender } = render(<Board n={20} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(20);
+    rerender(<Board n={120} dragging activeId="c0" confirmedCount={40} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(120);
+    rerender(<Board n={120} />);
+    expect(screen.getAllByRole('listitem').length).toBeLessThan(30);
   });
 
   it('ドラッグしていないときは、30 枚をまたいだら切り替わる（増える側も減る側も）', () => {
@@ -182,5 +186,55 @@ describe('VirtualCards（K1。7.7.5 列の仮想化との両立）', () => {
     });
     expect(drawn()).toContain('c2');
     expect(drawn()).not.toContain('c1');
+  });
+
+  it('ドラッグの間は高さの記録を掃除しない：つかんだカードが途中の盤から消えて戻っても、測り直さない（RVG-016）', () => {
+    // 測った高さを、カードごとに差し替えられるようにする
+    const heights: Record<string, number> = { c0: 50, c1: 100, c2: 50 };
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return { height: heights[this.dataset.cardId ?? ''] ?? 0 } as DOMRect;
+    });
+    const topOf = (id: string) =>
+      Number.parseFloat(
+        document.querySelector<HTMLElement>(`[data-card-id="${id}"]`)?.style.top ?? 'NaN',
+      );
+    const three = cards(3);
+    const { rerender } = render(<Board n={3} list={three} />);
+    const c2Before = topOf('c2');
+    // c1 をつかむ。別の列の上へ運ぶと、元の列の途中の盤から c1 が消える
+    rerender(
+      <Board n={2} list={[three[0]!, three[2]!]} dragging activeId="c1" confirmedCount={3} />,
+    );
+    // 元の列へ戻す。この間に実際の高さが変わっていても、つかんでいるカードは測り直さない
+    heights.c1 = 200;
+    rerender(<Board n={3} list={three} dragging activeId="c1" confirmedCount={3} />);
+    expect(topOf('c2')).toBe(c2Before);
+  });
+
+  it('ドラッグが終わったら、列から消えたカードの高さの記録は捨てる（戻ってきたら測り直す。RVF-007）', () => {
+    const heights: Record<string, number> = { c0: 50, c1: 100, c2: 50 };
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return { height: heights[this.dataset.cardId ?? ''] ?? 0 } as DOMRect;
+    });
+    const topOf = (id: string) =>
+      Number.parseFloat(
+        document.querySelector<HTMLElement>(`[data-card-id="${id}"]`)?.style.top ?? 'NaN',
+      );
+    const three = cards(3);
+    const { rerender } = render(<Board n={3} list={three} />);
+    const c2Before = topOf('c2');
+    // c1 をつかんで別の列へ運ぶ（途中の盤から消える）→ ドラッグが終わる（確定の盤にも c1 はない）
+    rerender(
+      <Board n={2} list={[three[0]!, three[2]!]} dragging activeId="c1" confirmedCount={3} />,
+    );
+    rerender(<Board n={2} list={[three[0]!, three[2]!]} />);
+    // 後から c1 が戻ってきて（実際の高さは 200）、つかまれたときは、記録がないので測り直す
+    heights.c1 = 200;
+    rerender(<Board n={3} list={three} dragging activeId="c1" confirmedCount={3} />);
+    expect(topOf('c2')).toBe(c2Before + 100);
   });
 });

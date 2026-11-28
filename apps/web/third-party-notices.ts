@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Plugin } from 'vite';
+import { devUrlPath, staticTextMiddleware } from './dev-static-text.js';
 
 /**
  * 第三者ライセンス表記の自動生成（実装メモ 5.12・5.12.1）。
@@ -549,19 +550,32 @@ function findWorkspaceRoot(root: string): string {
   }
 }
 
-/** Vite のプラグイン。ビルド（apply: build）の最後に、一覧を検査して `third-party-notices.txt` を出す。 */
+/**
+ * Vite のプラグイン。ビルドの最後（generateBundle。ビルドのときだけ動く）に、一覧を検査して `third-party-notices.txt` を出す。
+ * 開発サーバーでは、同じ URL で手書きの前書きだけを返す（依存の一覧はビルドのモジュールの集まりから作るので、開発サーバーにはない。RVF-009）。
+ */
 export function thirdPartyNoticesPlugin(options: NoticesPluginOptions): Plugin {
   const allowlist = options.allowlist ?? ALLOWED_LICENSES;
   const exceptions = options.textExceptions ?? LICENSE_TEXT_EXCEPTIONS;
   let allowedRoots: string[] = [];
   return {
     name: 'third-party-notices',
-    apply: 'build',
     configResolved(config) {
       const workspace = options.workspaceRoot ?? findWorkspaceRoot(config.root);
       allowedRoots = [
         ...new Set([path.join(workspace, 'node_modules'), path.join(config.root, 'node_modules')]),
       ];
+    },
+    configureServer(server) {
+      server.middlewares.use(
+        staticTextMiddleware(
+          devUrlPath(server, NOTICES_FILE_NAME),
+          () =>
+            `${readFileSync(options.headerFile, 'utf8')}
+（開発サーバーでは、ビルドで生成する依存パッケージの一覧は含まれません。）
+`,
+        ),
+      );
     },
     generateBundle(_outputOptions, bundle) {
       const ids = new Set<string>(this.getModuleIds());

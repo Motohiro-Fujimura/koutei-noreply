@@ -46,6 +46,10 @@
   --h-tabbar: 56px;
   --page-gutter: 24px;
   --z-header: 20;
+  /* 端の影（設計 8.4・7.5。UI-008） */
+  --edge-shadow: rgba(60, 50, 20, 0.22);
+  --edge-shadow-w: 16px;
+  --edge-shadow-range: 24px;
 
   --font:
     'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif;
@@ -196,26 +200,53 @@ body {
   outline: none;
 }
 @media (max-width: 767px) {
-  .app-main {
-    padding-bottom: calc(var(--h-tabbar) + var(--sp-6));
-  }
   .app-main h1 {
     font-size: 18px;
   }
 }
 
-/* 画面の最下部の小さなリンク（第三者のライセンス表記）。スマートフォンでは固定の下部タブに隠れないよう余白を足す */
+/* ログイン前・制限状態の画面（中央寄せのフッターが続く）：下余白はフッター側で数える（カード下 16px＋フッター上 8px＝24px。設計 5.1.1）。下部タブの分の余白は .app-main に持たせない */
+.app-main-flush {
+  padding-bottom: 0;
+}
+
+/* 共通のフッター（設計 5.1.1。利用目的・第三者のライセンス表記の 2 リンク）。下部タブの分の下余白は、タブがある画面（.app-footer-tabbar）だけ */
 .app-footer {
   padding: var(--sp-2) var(--page-gutter) var(--sp-4);
   font-size: var(--fs-sm);
   color: var(--c-ink-dim);
+}
+.app-footer-center {
+  padding-top: var(--sp-2);
+  text-align: center;
+}
+.error-display + .app-footer-center {
+  /* シェルのない SCR-E：枠の下 32px から 8px 戻して 24px（余白の相殺）。フッターの上余白は 0 */
+  margin-top: calc(var(--sp-6) - var(--sp-8));
+  padding-top: 0;
+}
+.app-footer-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-footer-center .app-footer-list {
+  justify-content: center;
 }
 .app-footer a {
   color: var(--c-ink-dim);
   text-decoration: underline;
 }
 @media (max-width: 767px) {
-  .app-footer {
+  .app-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .app-footer-tabbar {
     padding-bottom: calc(var(--h-tabbar) + var(--sp-2));
   }
 }
@@ -288,7 +319,7 @@ body {
 }
 .auth-purpose {
   max-width: 400px;
-  margin: 0 auto;
+  margin: 0 auto var(--sp-4); /* 下 16px＋フッターの上 8px＝24px（カード・文とフッターの間。設計 5.1.1） */
   color: var(--c-ink-dim);
   font-size: var(--fs-sm);
 }
@@ -660,6 +691,7 @@ body {
 }
 .kanban-actions {
   display: flex;
+  flex-wrap: wrap; /* 320px でも 4 つのボタンがカードの幅を超えない（UI-012） */
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-1);
@@ -851,6 +883,67 @@ body {
   max-height: 420px;
   overflow: auto;
   /* scroll-padding-top（固定した見出しの行の高さ）は、行の高さと同じ値を TSX の ROW_HEIGHT から指定する */
+  /* 枠の中で、表と 2 つの疑似要素を同じ 1 区画に重ねる。区画の幅は枠の幅以上・表の幅（最小 960px）以上（設計 7.5 端の影。UI-008） */
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+}
+.dash-due-scroll > .dash-due-table,
+.dash-due-scroll::before,
+.dash-due-scroll::after {
+  grid-area: 1 / 1;
+}
+.dash-due-scroll::before,
+.dash-due-scroll::after {
+  content: '';
+  position: sticky; /* 横は枠の左右の端に張り付く（縦のスクロールバーは避ける） */
+  z-index: 3; /* 固定した見出し（z-index: 2）より前 */
+  width: var(--edge-shadow-w);
+  pointer-events: none; /* 操作・焦点を邪魔しない */
+  opacity: 0; /* 既定は出さない（横にあふれないときも 0 のまま） */
+}
+.dash-due-scroll::before {
+  left: 0;
+  justify-self: start;
+  background: linear-gradient(to right, var(--edge-shadow), transparent);
+}
+.dash-due-scroll::after {
+  right: 0;
+  justify-self: end;
+  background: linear-gradient(to left, var(--edge-shadow), transparent);
+}
+@supports (animation-timeline: scroll()) {
+  .dash-due-scroll::before,
+  .dash-due-scroll::after {
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(
+      nearest x
+    ); /* 横のスクロール位置。横にあふれないとき、時間線は動かず opacity: 0 のまま */
+  }
+  .dash-due-scroll::before {
+    animation-name: edge-in;
+    animation-range: 0px var(--edge-shadow-range); /* 0→24px で 0→1 */
+  }
+  .dash-due-scroll::after {
+    animation-name: edge-out;
+    animation-range: calc(100% - var(--edge-shadow-range)) 100%; /* 最後の 24px で 1→0 */
+  }
+}
+@keyframes edge-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes edge-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 /*
  * 期限一覧は行を仮想化するので、行の出入りで列幅が揺れないよう列幅を固定する（設計 7.5）。
@@ -874,6 +967,9 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
+}
+.dash-due-table .color-swatch {
+  flex: none; /* 状態名が省略される行でも色見本が細くならない（UI-013） */
 }
 .dash-due-table .status-badge {
   max-width: 100%;
@@ -1027,6 +1123,7 @@ body {
 
 /* かんばんのカードの操作ボタン（BUG-008 K2）。Mantine の Button（default / subtle・compact-sm / md）と同じ見た目 */
 .kcard-btn {
+  min-width: 1.75rem; /* ⋮ など幅の狭いボタンも押せる大きさに（UI-010。WCAG 2.5.8） */
   --kb-bg: var(--mantine-color-default);
   --kb-hover: var(--mantine-color-default-hover);
   --kb-color: var(--mantine-color-default-color);

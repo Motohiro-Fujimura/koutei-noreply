@@ -5,6 +5,7 @@ import {
   type RouteObject,
 } from 'react-router';
 import { ErrorDisplay } from '../components/ErrorDisplay';
+import { SiteFooter } from '../components/SiteFooter';
 import {
   CsvImportPage,
   DashboardPage,
@@ -99,7 +100,16 @@ export const routes: RouteObject[] = [
           { path: '*', element: <ErrorDisplay kind="notFound" /> },
         ],
       },
-      { path: '*', element: <ErrorDisplay kind="notFound" /> },
+      {
+        // シェルのない「見つかりません」（ログイン前など）。共通のフッターを出す（設計 5.1.1・7.17）
+        path: '*',
+        element: (
+          <>
+            <ErrorDisplay kind="notFound" />
+            <SiteFooter center />
+          </>
+        ),
+      },
     ],
   },
 ];

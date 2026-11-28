@@ -320,6 +320,33 @@ describe('SCR-07 かんばん', () => {
     expect(cardOf('タスク1')).not.toHaveAttribute('aria-roledescription');
   });
 
+  it('アーカイブ中のカードだけ、◀▶の無効の理由を aria-describedby で結ぶ（UI-011）', async () => {
+    setup('admin', {}, '/kanban', true);
+    await ready();
+    await screen.findByRole('region', { name: m.columnLabel('未対応', 2) });
+    const forward = await screen.findByRole('button', { name: m.forward('タスク1', '対応中') });
+    // title でも説明は読めてしまうので、属性と参照先の要素の文字を直接確かめる
+    const refOf = (el: HTMLElement) => {
+      const id = el.getAttribute('aria-describedby');
+      expect(id).toBeTruthy();
+      return document.getElementById(id ?? '');
+    };
+    expect(refOf(forward)).toHaveTextContent(m.archivedReason);
+    const back = screen.getByRole('button', { name: m.back('タスク1', '') });
+    expect(refOf(back)).toHaveTextContent(m.archivedReason);
+    // 2 つのボタンは、同じカードの 1 つの要素を指す
+    expect(refOf(back)).toBe(refOf(forward));
+  });
+
+  it('アーカイブ中でない先頭の列の◀は無効だが、理由は結ばない（UI-011）', async () => {
+    setup('member');
+    await ready();
+    await screen.findByRole('region', { name: m.columnLabel('未対応', 2) });
+    const back = await screen.findByRole('button', { name: m.back('タスク1', '') });
+    expect(back).toBeDisabled();
+    expect(back).not.toHaveAttribute('aria-describedby');
+  });
+
   it('列見出しの「＋」：その状態を初期値にして登録の枠を開く', async () => {
     const { user: u } = setup('member');
     await ready();

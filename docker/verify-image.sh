@@ -135,6 +135,12 @@ expected_csp() {
     | sed -n 's/^[[:space:]]*"\(.*\)",[[:space:]]*$/\1/p' | awk 'NR > 1 { printf "; " } { printf "%s", $0 }'
 }
 
+# 期待する利用目的の文：apps/web/src/messages/purpose.ts の PURPOSE_TEXT（画面内の文と purpose.txt の出所の 1 か所）。ソースから読む
+expected_purpose() {
+  sed -n "/^export const PURPOSE_TEXT =/,/';\$/p" "$root/apps/web/src/messages/purpose.ts" 2>/dev/null \
+    | sed -n "s/^[[:space:]]*'\(.*\)';[[:space:]]*\$/\1/p"
+}
+
 # app の HTTP の確認（RV6-028 b）。コンテナの中の node で 127.0.0.1:3000 へ。smoke-lib.mjs の checkIndex・checkSyncRequiresAuth を使う
 APP_CHECK='
 const L = await import("/app/bin/smoke-lib.mjs");
@@ -181,6 +187,25 @@ try {
       problems.push("/third-party-notices.txt に CSP がない");
   }
 } catch { problems.push("/third-party-notices.txt に接続できない"); }
+// 利用目的（画面のビルドが dist に出す。設計 5.1.1・16章-16）：200・text/plain; charset=utf-8・nosniff・no-cache・CSP・本文に 7.1.2 の文
+try {
+  const t = await get("/purpose.txt");
+  if (t.status !== 200) problems.push("/purpose.txt の応答が " + t.status);
+  else {
+    if (t.headers["content-type"] !== "text/plain; charset=utf-8")
+      problems.push("/purpose.txt の content-type が text/plain; charset=utf-8 でない：" + t.headers["content-type"]);
+    if (t.headers["x-content-type-options"] !== "nosniff")
+      problems.push("/purpose.txt に x-content-type-options: nosniff がない：" + t.headers["x-content-type-options"]);
+    if (!/no-cache/i.test(t.headers["cache-control"] ?? ""))
+      problems.push("/purpose.txt の cache-control に no-cache がない：" + t.headers["cache-control"]);
+    if (!t.headers["content-security-policy"])
+      problems.push("/purpose.txt に CSP がない");
+    const expectPurpose = process.env.EXPECT_PURPOSE ?? "";
+    // 本文は「見出し・空行・文・改行 1 つ」と完全に一致する（purpose.ts の renderPurposeFile と同じ形）
+    if (!expectPurpose || t.body !== "このシステムの利用目的\n\n" + expectPurpose + "\n")
+      problems.push("/purpose.txt の本文が「見出し・空行・利用目的の文（7.1.2）・改行」と一致しない");
+  }
+} catch { problems.push("/purpose.txt に接続できない"); }
 for (const p of problems) console.log(p);
 process.exit(problems.length === 0 ? 0 : 1);
 '
@@ -191,8 +216,15 @@ app_http_checks() { # 使い方：app_http_checks <コンテナ>
     default-src*) ;;
     *) ng "app の HTTP：期待する CSP の値を packages/shared/src/constants.ts から読めない（ファイルの形式が変わった可能性。読めた値：'$csp'）。CSP の不一致ではない。expected_csp の sed を見直す"; return ;;
   esac
-  if out=$(docker exec -e "EXPECT_BUILD_ID=$build_id" -e "EXPECT_CSP=$csp" "$1" node --input-type=module -e "$APP_CHECK" 2>&1); then
-    ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401、/third-party-notices.txt は 200・text/plain・nosniff・no-cache・CSP"
+  purpose=$(expected_purpose)
+  # 取れた値は 1 行・空でない・バックスラッシュを含まない（purpose.ts の書き方の制約。外れたら sed の読み違い）
+  case "$purpose" in
+    "" | *"
+"* | *'\'*)
+      ng "app の HTTP：期待する利用目的の文を apps/web/src/messages/purpose.ts から正しく読めない（空・複数行・バックスラッシュを含む。PURPOSE_TEXT の書き方の制約が破られた可能性。expected_purpose の sed を見直す）"; return ;;
+  esac
+  if out=$(docker exec -e "EXPECT_BUILD_ID=$build_id" -e "EXPECT_CSP=$csp" -e "EXPECT_PURPOSE=$purpose" "$1" node --input-type=module -e "$APP_CHECK" 2>&1); then
+    ok "app の HTTP：/ は 200・CSP が共有の定数と同じ・no-cache・build-id が一致、/healthz は DB なしで 503、認証なしの /api/v1/sync は 401、/third-party-notices.txt と /purpose.txt は 200・text/plain・nosniff・no-cache・CSP（purpose.txt は本文に 7.1.2 の文）"
   else
     ng "app の HTTP の確認：$out"
   fi

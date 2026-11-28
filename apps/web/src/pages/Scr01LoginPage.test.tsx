@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../messages';
@@ -28,7 +28,7 @@ async function fillAndSubmit(loginId = 'taro', password = 'Password-1234') {
 }
 
 describe('SCR-01 ログイン', () => {
-  it('フォーム・利用目的を出し、新規登録・再設定のリンクは作らない', async () => {
+  it('フォーム・利用目的を出し、新規登録・再設定のリンクは作らない（リンクは共通のフッターの 2 つだけ）', async () => {
     stubApi({});
     renderApp('/login');
     expect(await screen.findByRole('heading', { level: 1, name: m.title })).toBeInTheDocument();
@@ -39,7 +39,10 @@ describe('SCR-01 ログイン', () => {
     );
     expect(screen.getByText(m.purpose)).toBeInTheDocument();
     expect(screen.getByText(m.forgot)).toBeInTheDocument();
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    // 本文にリンクはなく、あるのは共通のフッター（設計 5.1.1）の 2 つだけ
+    const footer = screen.getByRole('contentinfo', { name: messages.footer.label });
+    expect(screen.getAllByRole('link')).toHaveLength(2);
+    expect(within(footer).getAllByRole('link')).toHaveLength(2);
   });
 
   it('［表示］でパスワードの文字を見られる', async () => {

@@ -559,6 +559,8 @@ export function KanbanPage() {
                       const prev = shown[ci - 1]?.status.name ?? '';
                       const nextName = shown[ci + 1]?.status.name ?? '';
                       const archivedReason = archived ? m.archivedReason : undefined;
+                      // アーカイブ中のカードだけ、無効の理由を読み上げにも結ぶ（UI-011。先頭・末尾の無効はそのまま）
+                      const reasonId = archived ? `kcard-reason-${card.id}` : undefined;
                       return (
                         <SortableCard
                           key={card.id}
@@ -577,6 +579,11 @@ export function KanbanPage() {
                         >
                           <CardBody card={card} color={color} today={today} due={due} />
                           <div className="kanban-actions">
+                            {reasonId ? (
+                              <span id={reasonId} className="visually-hidden">
+                                {m.archivedReason}
+                              </span>
+                            ) : null}
                             {writableRole ? (
                               <CardButton
                                 variant="default"
@@ -584,6 +591,7 @@ export function KanbanPage() {
                                 aria-label={m.back(card.name, prev)}
                                 disabled={first || !movable}
                                 title={archivedReason}
+                                aria-describedby={reasonId}
                                 onClick={() => stepColumn(card, -1)}
                               >
                                 ◀
@@ -604,6 +612,7 @@ export function KanbanPage() {
                                 aria-label={m.forward(card.name, nextName)}
                                 disabled={last || !movable}
                                 title={archivedReason}
+                                aria-describedby={reasonId}
                                 onClick={() => stepColumn(card, 1)}
                               >
                                 ▶

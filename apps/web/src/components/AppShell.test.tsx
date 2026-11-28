@@ -17,26 +17,45 @@ function setup() {
   renderApp('/projects');
 }
 
-describe('第三者ライセンス表記のリンク（実装メモ 5.12）', () => {
-  it('ログイン後の画面の最下部に、ビルドで生成した一覧へのリンクがある（新しいタブ・rel つき）', async () => {
+describe('共通のフッターのリンク（設計 5.1.1。実装メモ 5.12）', () => {
+  it('ログイン後の画面の最下部に、利用目的と第三者のライセンス表記の 2 リンクがある（新しいタブ・rel つき）', async () => {
     setup();
     const footer = await screen.findByRole('contentinfo', { name: f.label });
-    const link = await screen.findByRole('link', { name: new RegExp(f.licenses) });
-    expect(footer).toContainElement(link);
-    expect(link).toHaveAttribute('href', '/third-party-notices.txt');
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getAllByRole('contentinfo')).toHaveLength(1);
+    const purpose = await screen.findByRole('link', { name: new RegExp(f.purpose) });
+    const licenses = await screen.findByRole('link', { name: new RegExp(f.licenses) });
+    expect(footer).toContainElement(purpose);
+    expect(footer).toContainElement(licenses);
+    expect(purpose).toHaveAttribute('href', '/purpose.txt');
+    expect(licenses).toHaveAttribute('href', '/third-party-notices.txt');
+    for (const link of [purpose, licenses]) {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    }
     // 新しいタブで開くことを、読み上げにも伝える
-    expect(link).toHaveAccessibleName(`${f.licenses}${f.licensesNote}`);
+    expect(purpose).toHaveAccessibleName(`${f.purpose}${f.newTabNote}`);
+    expect(licenses).toHaveAccessibleName(`${f.licenses}${f.newTabNote}`);
   });
 
-  it('スマートフォンでも出る（下部タブと並ぶ）', async () => {
+  it('PC では左寄せで、下部タブの下余白のクラスは付かない', async () => {
+    setup();
+    const footer = await screen.findByRole('contentinfo', { name: f.label });
+    expect(footer).not.toHaveClass('app-footer-center');
+    expect(footer).not.toHaveClass('app-footer-tabbar');
+  });
+
+  it('スマートフォンでも出る（下部タブと並ぶ。下部タブの下余白のクラスが付く）', async () => {
     setPhone(true);
     setup();
-    expect(await screen.findByRole('link', { name: new RegExp(f.licenses) })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: new RegExp(f.purpose) })).toHaveAttribute(
+      'href',
+      '/purpose.txt',
+    );
+    expect(screen.getByRole('link', { name: new RegExp(f.licenses) })).toHaveAttribute(
       'href',
       '/third-party-notices.txt',
     );
+    expect(screen.getByRole('contentinfo')).toHaveClass('app-footer-tabbar');
   });
 });
 

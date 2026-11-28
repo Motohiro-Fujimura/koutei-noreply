@@ -7,6 +7,7 @@ import { useSession, type LoginNotice } from '../api/session';
 import { AppShell } from '../components/AppShell';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { NoticeBanner } from '../components/NoticeBanner';
+import { SiteFooter } from '../components/SiteFooter';
 import { ErrorDisplay, errorKindFromError } from '../components/ErrorDisplay';
 import { SessionExpiryWarning, idleDeadline } from '../features/auth/SessionExpiryWarning';
 import { useIsPhone } from '../hooks/useIsPhone';
@@ -81,6 +82,7 @@ export function SessionLayout({ allow }: { allow: readonly SessionState[] }) {
           requestId={isApiError(error) ? error.requestId : undefined}
           onReconnect={() => void refetch()}
         />
+        <SiteFooter center />
       </>
     );
   }
@@ -120,11 +122,12 @@ export function PublicLayout() {
       <header className="app-header">
         <span className="app-brand">{messages.appName}</span>
       </header>
-      <main id="main" className="app-main">
+      <main id="main" className="app-main app-main-flush">
         <ErrorBoundary resetKey={location.pathname}>
           <Outlet />
         </ErrorBoundary>
       </main>
+      <SiteFooter center />
     </>
   );
 }

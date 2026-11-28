@@ -5,6 +5,7 @@ import { dashboardMessages } from './dashboard';
 import { ganttMessages } from './gantt';
 import { historyMessages, projectHistoryMessages } from './history';
 import { noticeMessages } from './notices';
+import { PURPOSE_TITLE } from './purpose';
 import { projectMessages } from './projects';
 import { settingsMessages } from './settings';
 import { syncMessages } from './sync';
@@ -50,8 +51,9 @@ export const messages = {
   },
   footer: {
     label: 'このシステムについて',
+    purpose: PURPOSE_TITLE,
     licenses: '第三者のライセンス表記',
-    licensesNote: '（新しいタブで開きます）',
+    newTabNote: '（新しいタブで開きます）',
   },
   user: {
     menu: '利用者メニュー',

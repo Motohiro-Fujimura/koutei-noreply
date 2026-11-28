@@ -1,3 +1,5 @@
+import { PURPOSE_TEXT, PURPOSE_TITLE } from './purpose';
+
 /** 認証まわりの文言（詳細設計 画面 5.8・5.13・6.2・6.3・7.1〜7.4）。 */
 export const authMessages = {
   form: {
@@ -35,9 +37,8 @@ export const authMessages = {
     submitting: 'ログインしています…',
     forgot: 'パスワードを忘れた場合は、管理者に再設定を依頼してください。',
     disabledHint: 'ログインできない場合は、管理者にお問い合わせください。',
-    purposeTitle: 'このシステムの利用目的',
-    purpose:
-      'このシステムは、プロジェクトの工程とタスクを管理するために使います。ログインID・表示名と、操作の記録（変更履歴・監査ログ）を保有します。詳しくは管理者にお問い合わせください。',
+    purposeTitle: PURPOSE_TITLE,
+    purpose: PURPOSE_TEXT,
     loginIdRequired: 'ログインIDが入力されていません。ログインIDを入力してください。',
     passwordRequired: 'パスワードが入力されていません。パスワードを入力してください。',
     failed: 'ログインIDまたはパスワードが正しくありません。確認して、もう一度入力してください。',

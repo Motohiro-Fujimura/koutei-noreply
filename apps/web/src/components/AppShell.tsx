@@ -10,12 +10,10 @@ import { projectsQuery } from '../features/tasks/api';
 import { validProjectIds } from '../features/tasks/filters';
 import { SyncBands, SyncIndicator } from '../features/sync/SyncStatus';
 import { NoticeBanner } from './NoticeBanner';
+import { SiteFooter } from './SiteFooter';
 import type { Session } from '../shared';
 
 const m = messages.nav;
-
-/** ビルドで生成する第三者ライセンスの一覧（dist/third-party-notices.txt。third-party-notices.ts） */
-export const NOTICES_URL = `${import.meta.env.BASE_URL}third-party-notices.txt`;
 
 /** 管理メニュー（管理者のみ。PC のみ。設計 5.1） */
 export const ADMIN_LINKS = [
@@ -289,16 +287,10 @@ export function AppShell({
       )}
       {minimal ? null : <SyncBands />}
       {showContextBar ? <ContextBar /> : null}
-      <main id="main" className="app-main">
+      <main id="main" className={minimal ? 'app-main app-main-flush' : 'app-main'}>
         {children}
       </main>
-      <footer className="app-footer" aria-label={messages.footer.label}>
-        {/* 静的なテキスト（ビルドで生成。実装メモ 5.12）。画面の外なので通常のリンクで新しいタブに開く */}
-        <a href={NOTICES_URL} target="_blank" rel="noopener noreferrer">
-          {messages.footer.licenses}
-          <span className="visually-hidden">{messages.footer.licensesNote}</span>
-        </a>
-      </footer>
+      <SiteFooter center={minimal} tabbar={!minimal && phone} />
       {!minimal && phone ? <PhoneTabBar /> : null}
     </>
   );

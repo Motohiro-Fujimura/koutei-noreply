@@ -101,11 +101,13 @@ export function VirtualCards({
   // つかんでいるカードの高さは測り直さない（測り直しと配置の呼び合いを避ける）
   const heights = useRef(new Map<string, number>());
   const heldId = useRef<string | null>(null);
-  // 列から消えたカード（削除・移動）の高さの記録を捨てる
+  // 列から消えたカード（削除・移動）の高さの記録を捨てる。ドラッグの間は捨てない
+  // （つかんだカードを別の列の上へ運ぶと、元の列の途中の盤からは消える。元の列へ戻したときに測り直さないため。RVG-016）
   useEffect(() => {
+    if (dragging) return;
     const ids = new Set(cards.map((c) => c.id));
     for (const id of heights.current.keys()) if (!ids.has(id)) heights.current.delete(id);
-  }, [cards]);
+  }, [cards, dragging]);
   useEffect(() => {
     heldId.current = dragging ? activeId : null;
   }, [dragging, activeId]);
