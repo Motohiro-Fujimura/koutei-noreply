@@ -12,6 +12,8 @@ import { cacheControlFor, wantsSpaFallback } from './web-static.js';
 
 const INDEX_HTML =
   '<!doctype html><html><head><meta name="build-id" content="b1"></head><body><div id="root"></div></body></html>';
+const PURPOSE_TXT = '目的の説明';
+const NOTICES_TXT = 'Third-party notices';
 const JS = 'console.log("app");';
 
 let dist: string;
@@ -23,6 +25,8 @@ beforeAll(() => {
   writeFileSync(path.join(dist, 'assets', 'index-Bxyl9PnN.js.map'), '{}');
   writeFileSync(path.join(dist, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   writeFileSync(path.join(dist, '.secret'), 'x');
+  writeFileSync(path.join(dist, 'purpose.txt'), PURPOSE_TXT);
+  writeFileSync(path.join(dist, 'third-party-notices.txt'), NOTICES_TXT);
 });
 afterAll(() => {
   rmSync(dist, { recursive: true, force: true });
@@ -188,6 +192,63 @@ describe('画面の配信（RV6-004・SEC-115）', () => {
       expect(() => makeApp({}, empty)).toThrow('WEB_DIST_DIR');
     } finally {
       rmSync(empty, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('認証なしの .txt の配信（SEC-160・設計 5.1.1 ④）', () => {
+  const files = [
+    ['/purpose.txt', PURPOSE_TXT],
+    ['/third-party-notices.txt', NOTICES_TXT],
+  ] as const;
+
+  function expectTxtHeaders(h: Record<string, unknown>): void {
+    expect(h['content-type']).toBe('text/plain; charset=utf-8');
+    expect(h['x-content-type-options']).toBe('nosniff');
+    expect(String(h['cache-control'])).toContain('no-cache');
+    expectSecurityHeaders(h);
+  }
+
+  it.each(files)(
+    '%s：GET・HEAD は 200・text/plain; charset=utf-8・nosniff・no-cache',
+    async (url, body) => {
+      const app = makeApp();
+      const get = await app.inject({ method: 'GET', url });
+      expect(get.statusCode).toBe(200);
+      expect(get.body).toBe(body);
+      expectTxtHeaders(get.headers);
+      const head = await app.inject({ method: 'HEAD', url });
+      expect(head.statusCode).toBe(200);
+      expect(head.body).toBe('');
+      expectTxtHeaders(head.headers);
+    },
+  );
+
+  it.each(files)(
+    '%s：Accept: text/html でも index.html にならず text/plain（フォールバックより前）',
+    async (url, body) => {
+      const app = makeApp();
+      for (const method of ['GET', 'HEAD'] as const) {
+        const res = await app.inject({ method, url, headers: HTML_ACCEPT });
+        expect(res.statusCode, method).toBe(200);
+        expect(res.body, method).toBe(method === 'GET' ? body : '');
+        expectTxtHeaders(res.headers);
+      }
+    },
+  );
+
+  it.each(files)('%s：大文字・dist の外・パスの細工は配らない（404）', async (url) => {
+    const app = makeApp();
+    const bad = [
+      url.toUpperCase(),
+      `${url}/..%2fpackage.json`,
+      `/..%2f${url.slice(1)}`,
+      `${url}%00.html`,
+    ];
+    for (const u of bad) {
+      const res = await app.inject({ method: 'GET', url: u });
+      expect(res.statusCode, u).toBe(404);
+      expect(res.headers['content-type'], u).toContain('application/problem+json');
     }
   });
 });

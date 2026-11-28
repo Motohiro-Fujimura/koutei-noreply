@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Text, TextInput } from '@mantine/core';
+import { Button, Group, Text, TextInput } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { apiFetch } from '../../api/client';
 import { isApiError } from '../../api/problem';
@@ -6,6 +7,7 @@ import { FormAlert } from '../../components/FormAlert';
 import { useAlertDialogRole } from '../../hooks/useAlertDialogRole';
 import { describeApiError, type ErrorText } from '../../lib/apiMessage';
 import { isTotpCode, normalizeTotpCode } from '../../lib/codes';
+import { Z_REAUTH_DIALOG } from '../../lib/layers';
 import { messages } from '../../messages';
 
 const m = messages.auth.reauth;
@@ -82,13 +84,15 @@ export function ReauthDialog({
   };
 
   return (
-    <Modal
+    <AppModal
       opened={opened}
       onClose={busy ? () => undefined : cancel}
       title={m.title}
       closeOnClickOutside={false}
       withCloseButton={false}
       centered
+      // 登録・確認のダイアログの上に重ねて出るため、それらより前に出す（BUG-009）
+      zIndex={Z_REAUTH_DIALOG}
     >
       <form ref={roleRef} onSubmit={(e) => void submit(e)} noValidate>
         <FormAlert tone="error" error={formError} />
@@ -119,7 +123,7 @@ export function ReauthDialog({
           </Button>
         </Group>
       </form>
-    </Modal>
+    </AppModal>
   );
 }
 

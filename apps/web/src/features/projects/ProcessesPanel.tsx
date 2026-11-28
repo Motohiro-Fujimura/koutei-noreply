@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Text, TextInput } from '@mantine/core';
+import { Button, Group, Text, TextInput } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type DragEvent, type FormEvent } from 'react';
@@ -115,7 +116,7 @@ function ProcessNameDialog({
   const inputId = 'process-name';
   return (
     <>
-      <Modal
+      <AppModal
         opened
         onClose={busy ? () => undefined : requestClose}
         title={isAdd ? m.addTitle : m.renameTitle}
@@ -153,7 +154,7 @@ function ProcessNameDialog({
             </Button>
           </Group>
         </form>
-      </Modal>
+      </AppModal>
       {conflict ? (
         <ConflictDialog
           conflict={conflict.conflict}

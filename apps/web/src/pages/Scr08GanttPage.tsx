@@ -1,4 +1,5 @@
-import { Button, Checkbox, Drawer, Group, Skeleton, Text } from '@mantine/core';
+import { AppDrawer } from '../components/AppDrawer';
+import { Button, Checkbox, Group, Skeleton, Text } from '@mantine/core';
 import type { IApi } from '@svar-ui/react-gantt';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -398,7 +399,7 @@ function GanttBody(p: GanttBodyProps) {
         </>
       )}
 
-      <Drawer
+      <AppDrawer
         opened={phone && pickedItem !== undefined}
         onClose={p.closePicked}
         position="bottom"
@@ -416,7 +417,7 @@ function GanttBody(p: GanttBodyProps) {
             }}
           />
         ) : null}
-      </Drawer>
+      </AppDrawer>
       {p.conflict}
     </section>
   );

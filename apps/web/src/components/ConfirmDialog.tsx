@@ -1,4 +1,5 @@
-import { Button, Group, Modal } from '@mantine/core';
+import { Button, Group } from '@mantine/core';
+import { AppModal } from './AppModal';
 import type { ReactNode } from 'react';
 import { useAlertDialogRole } from '../hooks/useAlertDialogRole';
 import { messages } from '../messages';
@@ -41,7 +42,7 @@ export function ConfirmDialog({
 }) {
   const roleRef = useAlertDialogRole();
   return (
-    <Modal
+    <AppModal
       opened={opened}
       onClose={busy ? () => undefined : onCancel}
       title={title}
@@ -74,6 +75,6 @@ export function ConfirmDialog({
           </Button>
         </Group>
       </div>
-    </Modal>
+    </AppModal>
   );
 }

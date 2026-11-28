@@ -1,13 +1,5 @@
-import {
-  Badge,
-  Button,
-  Drawer,
-  Group,
-  NativeSelect,
-  Skeleton,
-  Text,
-  TextInput,
-} from '@mantine/core';
+import { AppDrawer } from '../components/AppDrawer';
+import { Badge, Button, Group, NativeSelect, Skeleton, Text, TextInput } from '@mantine/core';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
@@ -432,14 +424,14 @@ function ProjectHistory({ project }: { project: Project }) {
           <Button variant="default" mb="sm" aria-haspopup="dialog" onClick={() => setSheet(true)}>
             {m.filterSheet}
           </Button>
-          <Drawer
+          <AppDrawer
             opened={sheet}
             onClose={() => setSheet(false)}
             title={m.filterSheet}
             position="bottom"
           >
             {form}
-          </Drawer>
+          </AppDrawer>
         </>
       ) : (
         form

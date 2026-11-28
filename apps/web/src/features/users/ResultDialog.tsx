@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Text } from '@mantine/core';
+import { Button, Group, Text } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { CopyButton } from '../../components/CopyButton';
 import { formatDateTime } from '../../lib/datetime';
 import { groupBy4 } from '../../lib/codes';
@@ -22,7 +23,7 @@ export function ResultDialog({
 }) {
   const code = user.enrollmentCode;
   return (
-    <Modal
+    <AppModal
       opened
       onClose={onClose}
       title={`${m.title}（${user.displayName}）`}
@@ -87,6 +88,6 @@ export function ResultDialog({
           {m.close}
         </Button>
       </Group>
-    </Modal>
+    </AppModal>
   );
 }

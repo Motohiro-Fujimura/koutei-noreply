@@ -5,7 +5,7 @@
 | プロジェクト名 | Web版工程管理システム |
 | 開始日 | 2026-11-13 |
 | 現在フェーズ | 7. テスト（4. 制作は完了） |
-| 最終更新 | 2026-11-25 |
+| 最終更新 | 2026-11-29 |
 
 ## フェーズ状況
 
@@ -75,7 +75,7 @@
 - 制作中に判断：SEC-033 の VPC エンドポイント（月約+1.5万円）
 - 要件定義書9章のその他の未決事項（U-02、U-06〜U-16、U-18、U-19、U-23）
 - 7b（stg）で判断：1つの出口 IP から20名分を測り、接続元 IP ごとの回数制限（1分600回・認証20回）を見直すか決める（2026-11-24 発注者決定）
-- テスト工程：NFR-020 の書き直し（RV7-025 を反映。文案あり）、7b の手配表（AR-01〜19）、check-app-check-syntax.sh を CI に組み込むか（devops-engineer）、RVF-006（どの URL にも当たらない外側の `*`）、Enter の「確定しました」が保存の通知で上書きされる動き（system-architect）、予備診断の実施時期、OpenAPI 定義の作成
+- テスト工程：（2026-11-28 決定済み：NFR-020 の書き直し・7b の手配表・構文の確認を CI に・RVF-006 を消す）7b の手配の実施（発注者）、Enter の「確定しました」が保存の通知で上書きされる動き（system-architect）、予備診断の実施時期、OpenAPI 定義の作成
 
 ## 履歴
 
@@ -271,3 +271,11 @@
 | 2026-11-28 | 【7b 計画】test-engineer：テスト計画書_7b.md（v0.1 案）を作った。開始基準は GitHub のリポジトリと CI から。stg 前の工程 ST-01〜11、stg の工程 ST-20〜28、手配表（案）AR-01〜19（推奨つき、判断欄は空欄）。日程の目安は stg 前 1〜2 週・7b 本体 1.5〜2 週（概算） | test-engineer |
 | 2026-11-28 | 【RV7-025 設計】ui-ux-designer：詳細設計_画面 v0.22。全画面の共通フッター SiteFooter（「このシステムの利用目的」→ purpose.txt、「第三者のライセンス表記」）、purpose.txt はビルドで出す静的ファイル（文は PURPOSE_TEXT の 1 か所）、UI-008 の端の影は background-attachment: local が使えないため CSS のスクロール連動の方式に。画面数・遷移は変更なし。NFR-020 の書き直しの文案を PMO に提出（未反映） | ui-ux-designer |
 | 2026-11-28 | 【RV7-025 実装】frontend-developer：v0.22 の実装と RVG-003③・015・016、UI-010〜013、RV7-027 を直した。security-auditor：合格（Low 1：SEC-160 API の配信の試験の追加は 7b で。Info 4）。code-reviewer：不合格 → 差し戻し 1 回目（RVF-001 下余白、RVF-002 開発サーバーで purpose.txt が出ない）→ 再レビュー不合格（RVF-012 verify-image.sh の構文の誤り。別の理由）→ 差し戻し 2 回目 → 再々レビュー合格。レビュー記録は code-reviewer が書き込めず、発注者の了承を得て PMO が保存した。単体試験は全件合格 | frontend-developer / security-auditor / code-reviewer / PMO |
+| 2026-11-28 | 【コミット】発注者「コミットする」：688e84b（RV7-025・軽微な指摘・7b の計画、39 ファイル）。作業ログは docs/commit-log/20261128-1312_688e84b.md（次のコミットに入れる）。次の作業：NFR-020 の書き直し、7b の手配表の判断、qa-engineer の E2E と画面の確認 | 発注者 / PMO |
+| 2026-11-28 | 【発注者の判断】4 件とも PMO の推奨どおり：①NFR-020 を「ログイン画面に表示し、ログイン前を含む全画面のフッターのリンクからも読める」に書き直す（requirements-analyst）。②7b の手配表（テスト計画書_7b.md AR-01〜19）は推奨どおり（GitHub は非公開、Docker Desktop は 127.0.0.1 のみ、実機 iPhone・Android 各 1、Excel は利用者の版、実データは匿名化、被験者 5 名。期限は目安）。③check-app-check-syntax.sh は 7b の CI に組み込む（devops-engineer）。④RVF-006：外側の `*` を消す（ui-ux-designer が設計、frontend-developer が E2E の後に実装） | 発注者 / PMO |
+| 2026-11-28 | 【NFR-020・設計の揃え】requirements-analyst：要件定義書 v0.7（NFR-020 を書き直し、受入基準に匿名化の手順を含める）。system-architect：基本設計書 v1.5・設計整合性チェック v0.23。ui-ux-designer：詳細設計_画面 v0.23（RVF-006：外側の `*` を外す、16章-17）。backend-developer：SEC-160 の試験 6 件を追加（対応済み）。test-engineer：テスト計画書 v0.6・テスト計画書_7b v0.2（ST-05 に匿名化の確かめ方、判断欄に手配表と CI の決定、Q-U-12） | requirements-analyst / system-architect / ui-ux-designer / backend-developer / test-engineer |
+| 2026-11-28 | 【E2E（7b 前）】qa-engineer：tc320 の 9 本を追加（TC-320 ②・RVF-001・UI-008）、Chrome・Edge とも合格。余白はログイン前 24px・ログイン後 32px、端の影は受入条件①〜④どおり。既存の E2E は壊れていない。BUG-009 の案を報告（再認証のダイアログが登録のダイアログの背面に隠れる。7a 以前からの不具合） | qa-engineer |
+| 2026-11-28 | 【BUG-009・RVF-006】debugger：BUG-009 を修正（再認証 210・予告 220。TC-202 の探し方を alertdialog に）。frontend-developer：RVF-006（外側の `*` を削除、試験 2 件）。ui-ux-designer：詳細設計_画面 v0.24（ダイアログの重なり順 5.12.1、重なったときのふるまい 5.13）。code-reviewer：不合格（RVF-015：再認証を Esc で閉じると焦点が body に落ちる）→ 差し戻し 1 回目 | debugger / frontend-developer / ui-ux-designer / code-reviewer |
+| 2026-11-28 | 【差し戻し 1 の対応】ui-ux-designer：v0.25（5.12.2 重なったときの Esc は最前面だけ）。frontend-developer：RVF-015〜021（AppModal・dialogStack を新設、Modal 10 か所を置き換え）。code-reviewer：再レビュー合格、RVF-024〜030 を記録。qa-engineer：E2E 全件で RVF-030 を Chrome・Edge で再現（1 回の Esc が背面の確認まで閉じる）→ BUG-010 として差し戻し 2 回目（理由は別） | ui-ux-designer / frontend-developer / code-reviewer / qa-engineer |
+| 2026-11-28 | 【BUG-010・RVF-024〜027】debugger：BUG-010 を修正（Esc を配っている間は最前面を更新しない。登録の経路でも破棄の確認が一瞬出ていた）。frontend-developer：RVF-024〜027（AppDrawer、焦点を常に戻す、eslint で Modal・Drawer の直接 import を禁止）。ui-ux-designer：v0.26（Drawer の段、受入条件 9）。code-reviewer：再々レビュー条件付き合格（RVF-031：単体試験の土台で Popover の hideDetached が効きメニューが隠れる） | debugger / frontend-developer / ui-ux-designer / code-reviewer |
+| 2026-11-29 | 【再開・E2E 全件・最終確認】セッションの中断から再開。qa-engineer：E2E 全件 Chrome 93 本中 91 合格・不合格 1（TC-240 補。単独では 3 本とも合格、Edge でも合格。負荷による一過性とみて次の全件で観察）・対象外 1、Edge 94 本中 93 合格・不合格 0・対象外 1。RVF-030 は両方で合格に。受入条件 9 の E2E（TC-207）を追加。frontend-developer：RVF-031〜036。code-reviewer：最終確認で合格（重大 0・要修正 0。負荷をかけて reauthStacking 3 回とも 14/14）。未対応は Nit の RVF-034・037・038・040。web の単体試験 927 件合格・1 件スキップ | qa-engineer / frontend-developer / code-reviewer / PMO |

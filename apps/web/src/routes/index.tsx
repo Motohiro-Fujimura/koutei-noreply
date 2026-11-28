@@ -5,7 +5,6 @@ import {
   type RouteObject,
 } from 'react-router';
 import { ErrorDisplay } from '../components/ErrorDisplay';
-import { SiteFooter } from '../components/SiteFooter';
 import {
   CsvImportPage,
   DashboardPage,
@@ -70,10 +69,10 @@ export const routes: RouteObject[] = [
               />
             ),
             children: [
-              { index: true },
-              { path: '/tasks' },
-              { path: '/kanban' },
-              { path: '/gantt' },
+              { index: true, element: null },
+              { path: '/tasks', element: null },
+              { path: '/kanban', element: null },
+              { path: '/gantt', element: null },
               { path: '/tasks/new', element: <TaskDetailPage /> },
               { path: '/tasks/:id', element: <TaskDetailPage /> },
             ],
@@ -100,16 +99,8 @@ export const routes: RouteObject[] = [
           { path: '*', element: <ErrorDisplay kind="notFound" /> },
         ],
       },
-      {
-        // シェルのない「見つかりません」（ログイン前など）。共通のフッターを出す（設計 5.1.1・7.17）
-        path: '*',
-        element: (
-          <>
-            <ErrorDisplay kind="notFound" />
-            <SiteFooter center />
-          </>
-        ),
-      },
+      // 外側の `path: '*'` は置かない（設計 16章-17・7.17。RVF-006）。
+      // 存在しない URL は、ログイン後の枠の中の `*` だけが受ける。
     ],
   },
 ];

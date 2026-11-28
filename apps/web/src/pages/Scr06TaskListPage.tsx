@@ -1,8 +1,8 @@
+import { AppDrawer } from '../components/AppDrawer';
 import {
   Anchor,
   Button,
   Checkbox,
-  Drawer,
   Group,
   NativeSelect,
   Popover,
@@ -842,14 +842,14 @@ function PhoneFilter({
           setSort(k && (d === 'asc' || d === 'desc') ? { key: k as SortKey, dir: d } : null);
         }}
       />
-      <Drawer
+      <AppDrawer
         opened={opened}
         onClose={() => setOpened(false)}
         position="bottom"
         title={messages.tasks.filter.label}
       >
         {children}
-      </Drawer>
+      </AppDrawer>
     </Group>
   );
 }

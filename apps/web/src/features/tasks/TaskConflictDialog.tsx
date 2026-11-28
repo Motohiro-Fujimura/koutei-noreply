@@ -1,4 +1,5 @@
-import { Alert, Button, Group, Modal, Radio, Table, Text } from '@mantine/core';
+import { Alert, Button, Group, Radio, Table, Text } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { useState } from 'react';
 import { useAlertDialogRole } from '../../hooks/useAlertDialogRole';
 import { formatDateTime } from '../../lib/datetime';
@@ -77,7 +78,7 @@ export function TaskConflictDialog({
   const latestHead = c.latest(who ?? messages.tasks.conflict.otherPerson);
 
   return (
-    <Modal
+    <AppModal
       opened
       onClose={onKeep}
       title={c.title}
@@ -155,6 +156,6 @@ export function TaskConflictDialog({
           </Button>
         </Group>
       </div>
-    </Modal>
+    </AppModal>
   );
 }

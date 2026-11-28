@@ -5,6 +5,7 @@ import { VERIFY } from '../features/csvImport/ReviewStep';
 import type { CommitResult, ImportSummary } from '../features/csvImport/types';
 import { messages } from '../messages';
 import type { Role } from '../shared';
+import { dialogZIndex, topmostDialog } from '../test/dialogStack';
 import { baseRoutes, PID, U1, U2 } from '../test/taskFixtures';
 import {
   enter,
@@ -88,13 +89,18 @@ const csvFile = (name = 'tasks.csv', size?: number) => {
   return f;
 };
 
-function setup(role: Role = 'admin', routes: Record<string, ApiHandler> = {}, path = START) {
+function setup(
+  role: Role = 'admin',
+  routes: Record<string, ApiHandler> = {},
+  path = START,
+  options: { portals?: boolean } = {},
+) {
   const api = stubApi({
     ...baseRoutes(role),
     'GET /users/directory': () => DIRECTORY,
     ...routes,
   });
-  const utils = renderApp(path);
+  const utils = renderApp(path, options);
   return { api, ...utils, user: userEvent.setup({ applyAccept: false }) };
 }
 
@@ -717,7 +723,10 @@ describe('確定（再認証・完了・失敗）', () => {
     current = mapped();
   });
 
-  function setupCommit(extra: Record<string, ApiHandler> = {}) {
+  function setupCommit(
+    extra: Record<string, ApiHandler> = {},
+    options: { portals?: boolean } = {},
+  ) {
     return setup(
       'admin',
       {
@@ -726,6 +735,7 @@ describe('確定（再認証・完了・失敗）', () => {
         ...extra,
       },
       AT_IMPORT,
+      options,
     );
   }
 
@@ -800,6 +810,20 @@ describe('確定（再認証・完了・失敗）', () => {
       { version: 2 },
     ]);
     expect(api.calls('POST', '/auth/reauth')).toHaveLength(1);
+  });
+
+  it('再認証のダイアログは、開いたままの確認ダイアログより前面に出る（本番と同じポータル。BUG-009）', async () => {
+    const { user: u } = setupCommit(
+      { [`POST ${COMMIT_PATH}`]: () => problemResponse(403, 'REAUTH_REQUIRED') },
+      { portals: true },
+    );
+    await clickCommit(u);
+    const confirm = await runDialog(u);
+    const reauth = await screen.findByRole('alertdialog', { name: messages.auth.reauth.title });
+    expect(confirm).toBeInTheDocument();
+    await waitFor(() => expect(topmostDialog()).toBe(reauth));
+    expect(dialogZIndex(reauth)).toBeGreaterThan(dialogZIndex(confirm) ?? Infinity);
+    await waitFor(() => expect(within(reauth).getByLabelText('確認コード（必須）')).toHaveFocus());
   });
 
   it('再認証をやめる：確定は実行されず、確認ダイアログに戻る', async () => {

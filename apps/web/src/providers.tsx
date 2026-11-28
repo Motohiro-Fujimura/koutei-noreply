@@ -4,6 +4,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useEffect, type ReactNode } from 'react';
 import { onUnauthenticated } from './api/client';
 import { SESSION_QUERY_KEY } from './api/session';
+import { Z_FLOATING } from './lib/layers';
 import { theme } from './theme';
 
 /**
@@ -38,7 +39,7 @@ export function AppProviders({
       withGlobalClasses={false}
       {...(testEnv ? { env: 'test' as const } : {})}
     >
-      <Notifications position="bottom-right" autoClose={4000} zIndex={300} />
+      <Notifications position="bottom-right" autoClose={4000} zIndex={Z_FLOATING} />
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </MantineProvider>
   );

@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Text } from '@mantine/core';
+import { Button, Group, Text } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -14,6 +15,7 @@ import { storeSession } from '../../api/session';
 import { FormAlert } from '../../components/FormAlert';
 import { useAlertDialogRole } from '../../hooks/useAlertDialogRole';
 import { useLogout } from '../../hooks/useLogout';
+import { Z_SESSION_WARNING } from '../../lib/layers';
 import { messages } from '../../messages';
 import type { Session } from '../../shared';
 
@@ -115,13 +117,15 @@ export function SessionExpiryWarning({ session }: { session: Session }) {
 
   if (absoluteWarning && !absoluteDismissed) {
     return (
-      <Modal
+      <AppModal
         opened
         onClose={() => setAbsoluteDismissed(true)}
         title={m.absoluteTitle}
         closeOnClickOutside={false}
         withCloseButton={false}
         centered
+        // 再認証を含むどのダイアログより前（設計 5.12.1。BUG-009）
+        zIndex={Z_SESSION_WARNING}
       >
         <div ref={roleRef}>
           <Text>{m.absoluteBody}</Text>
@@ -131,13 +135,13 @@ export function SessionExpiryWarning({ session }: { session: Session }) {
             </Button>
           </Group>
         </div>
-      </Modal>
+      </AppModal>
     );
   }
 
   if (idleWarning) {
     return (
-      <Modal
+      <AppModal
         opened
         onClose={() => undefined}
         title={m.idleTitle}
@@ -145,6 +149,8 @@ export function SessionExpiryWarning({ session }: { session: Session }) {
         closeOnEscape={false}
         withCloseButton={false}
         centered
+        // 再認証を含むどのダイアログより前（設計 5.12.1。BUG-009）
+        zIndex={Z_SESSION_WARNING}
       >
         <div ref={roleRef}>
           {failed ? <FormAlert tone="error">{m.keepFailed}</FormAlert> : null}
@@ -163,7 +169,7 @@ export function SessionExpiryWarning({ session }: { session: Session }) {
             </Button>
           </Group>
         </div>
-      </Modal>
+      </AppModal>
     );
   }
 

@@ -185,6 +185,15 @@ test.describe('[TC-241] CSV の実ファイル', () => {
     await expect(page.getByText(ci.review.tasks(1))).toBeVisible();
     await setReauthAgo(admin.loginId, 6 * 60_000);
     await commit(page);
+    // 確定の確認の上の再認証：Esc 1 回で閉じるのは再認証だけ。確認は残り、そこから続けられる（BUG-010）
+    const reauthDialog = page.getByRole('alertdialog', { name: messages.auth.reauth.title });
+    const confirmDialog = page.getByRole('alertdialog', { name: ci.review.confirmTitle });
+    await expect(reauthDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(reauthDialog).toBeHidden();
+    await page.waitForTimeout(800);
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole('button', { name: ci.review.confirmRun, exact: true }).click();
     await answerReauth(page, admin.loginId, adminSecret);
     await expect(page.getByText(ci.done.heading(1))).toBeVisible();
     void nextTotpCode;

@@ -59,6 +59,22 @@ export default [
         {
           paths: [
             {
+              // RVF-027：Esc を最前面の 1 つだけが受ける仕組み（設計 5.12.2）に入るため、直接使わない
+              name: '@mantine/core',
+              importNames: [
+                'Modal',
+                'Drawer',
+                'ModalRoot',
+                'DrawerRoot',
+                'ModalBase',
+                'ModalStack',
+                'DrawerStack',
+                'useModalsStack',
+                'useDrawersStack',
+              ],
+              message: 'AppModal・AppDrawer を使う（設計 5.12.2。RVF-032）。',
+            },
+            {
               name: '@svar-ui/react-gantt',
               importNames: ['Editor', 'Comments'],
               message:
@@ -99,6 +115,38 @@ export default [
       '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/no-base-to-string': 'off',
       '@typescript-eslint/unbound-method': 'off',
+    },
+  },
+  {
+    // RVF-027・033：AppModal・AppDrawer の中だけは Mantine の Modal・Drawer を直接使える。
+    // 禁止を丸ごと外さず、同じ規則から @mantine/core の指定だけを除く（SVAR の禁止は効いたまま）
+    files: ['src/components/AppModal.tsx', 'src/components/AppDrawer.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@svar-ui/react-gantt',
+              importNames: ['Editor', 'Comments'],
+              message:
+                'SVAR の Editor・Comments は使わない（HTML を差し込む部品を含む。SEC-018・SEC-092）。',
+            },
+            {
+              name: '@svar-ui/react-core',
+              allowImportNames: ['Locale'],
+              message: '@svar-ui/react-core から読めるのは Locale だけ（SEC-096）。',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@svar-ui/react-editor', '@svar-ui/react-comments', '@svar-ui/react-filter'],
+              message:
+                'SVAR の Editor・Comments・Filter は使わない（HTML を差し込む部品。SEC-018・SEC-092）。',
+            },
+          ],
+        },
+      ],
     },
   },
   {

@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Text, Textarea, TextInput } from '@mantine/core';
+import { Button, Group, Text, Textarea, TextInput } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
 import { notifications } from '@mantine/notifications';
 import { useState, type FormEvent } from 'react';
 import { apiFetch, apiPath } from '../../api/client';
@@ -225,7 +226,7 @@ export function NoticeFormDialog({
 
   return (
     <>
-      <Modal
+      <AppModal
         opened
         onClose={busy ? () => undefined : requestClose}
         title={isEdit ? d.editTitle : d.createTitle}
@@ -307,7 +308,7 @@ export function NoticeFormDialog({
             </Button>
           </Group>
         </form>
-      </Modal>
+      </AppModal>
       <ConfirmDialog
         opened={warning !== null}
         title={m.warn.title}

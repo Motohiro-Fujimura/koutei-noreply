@@ -15,7 +15,8 @@ import {
 } from '@dnd-kit/core';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button, Group, Modal, Progress, Skeleton, Text } from '@mantine/core';
+import { Button, Group, Progress, Skeleton, Text } from '@mantine/core';
+import { AppModal } from '../components/AppModal';
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -686,7 +687,7 @@ export function KanbanPage() {
         </DragOverlay>
       </DndContext>
 
-      <Modal
+      <AppModal
         opened={picker !== null}
         onClose={() => setPicker(null)}
         title={tm.menu.title}
@@ -718,7 +719,7 @@ export function KanbanPage() {
             );
           })}
         </ul>
-      </Modal>
+      </AppModal>
 
       {conflict ? (
         <ConflictDialog

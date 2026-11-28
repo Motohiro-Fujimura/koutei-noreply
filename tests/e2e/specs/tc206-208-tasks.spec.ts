@@ -215,6 +215,54 @@ test.describe('[TC-207] 削除', () => {
     await expect(page.getByText(name).first()).toBeVisible();
   });
 
+  test('[TC-207] 右の枠（Drawer）の上の削除の確認を Esc で取り消す：枠は残り、削除は送られず、2 回目の Esc で枠が閉じる（設計 5.12.2 受入条件 9）', async ({
+    page,
+    loginAs,
+    state,
+  }) => {
+    await loginAs(page, 'admin');
+    const api = apiOf(page);
+    const project = await makeProject(api, state, uniq('E2EDrawerEsc'), ['memberA']);
+    const name = uniq('Esc対象');
+    const task = await makeTask(api, project.id, {
+      name,
+      plannedStartDate: jst(-1),
+      plannedEndDate: jst(2),
+    });
+    const deletes: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'DELETE') deletes.push(r.url());
+    });
+
+    // 一覧から開く（PC では右の枠。URL は /tasks/:id）
+    await page.goto(`/tasks?project=${project.id}`);
+    await listRow(page, name).getByText(name).first().click();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}`));
+    const drawer = page.getByRole('dialog').first();
+    await expect(drawer).toBeVisible();
+    const deleteBtn = page.getByRole('button', { name: dt.delete, exact: true });
+    await deleteBtn.click();
+    const confirm = page.getByRole('alertdialog', { name: dt.deleteTitle });
+    await expect(confirm).toBeVisible();
+
+    // 1 回目の Esc：確認だけ閉じる。枠は残り、URL も変わらず、削除は送られない
+    await page.keyboard.press('Escape');
+    await expect(confirm).toBeHidden();
+    await page.waitForTimeout(800); // 一瞬あとに枠が閉じる誤りも見逃さない
+    await expect(drawer).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}`));
+    await expect(deleteBtn).toBeVisible();
+    expect(deletes).toEqual([]);
+    expect((await sql('SELECT 1 FROM tasks WHERE id = $1', [task.id])).length).toBe(1);
+
+    // 2 回目の Esc：枠が閉じて一覧へ戻る。削除は送られていない
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(page).not.toHaveURL(new RegExp(`/tasks/${task.id}`));
+    expect(deletes).toEqual([]);
+    expect((await sql('SELECT 1 FROM tasks WHERE id = $1', [task.id])).length).toBe(1);
+  });
+
   test('[TC-207] 担当者・閲覧者には削除の操作がない（API も拒否）', async ({
     page,
     loginAs,

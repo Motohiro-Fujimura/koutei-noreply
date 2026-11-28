@@ -46,10 +46,8 @@ export async function enrollTotp(
 
 /** 重要な操作の再認証ダイアログ（確認コード）に答える。 */
 export async function answerReauth(page: Page, loginId: string, secret: Buffer): Promise<void> {
-  // 画面によって role が dialog（ユーザー管理）か alertdialog（確認ダイアログの上に出る CSV 取り込み）
-  const dialog = page
-    .locator('[role="dialog"], [role="alertdialog"]')
-    .filter({ has: page.getByRole('heading', { name: messages.auth.reauth.title }) });
+  // 再認証のダイアログは role="alertdialog"（設計 5.13。どの画面でも同じ）。その role と見出しで探す
+  const dialog = page.getByRole('alertdialog', { name: messages.auth.reauth.title });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel(messages.auth.reauth.code).fill(await nextTotpCode(loginId, secret));
   await dialog.getByRole('button', { name: messages.auth.reauth.submit, exact: true }).click();

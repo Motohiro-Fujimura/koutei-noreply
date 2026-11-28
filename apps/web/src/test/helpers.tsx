@@ -1,3 +1,4 @@
+import { createTheme, MantineThemeProvider } from '@mantine/core';
 import { render } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { RouterProvider, type InitialEntry } from 'react-router';
@@ -74,13 +75,33 @@ export function stubSession(result: Session | (() => Response)): ReturnType<type
   return fetchMock;
 }
 
-export function renderApp(path: InitialEntry) {
+/**
+ * `portals: true` のときの追加の theme。env が 'test' でなくなると Popover の hideDetached が効き、
+ * jsdom は要素の大きさがすべて 0 のため、メニューに display: none が付いてしまう（RVF-031。
+ * @mantine/core の Popover.mjs の referenceHidden）。試験では無効にする。
+ */
+const portalsTestTheme = createTheme({
+  components: { Popover: { defaultProps: { hideDetached: false } } },
+});
+
+/**
+ * 画面を描く。既定は Mantine の試験用の動き（遷移なし・ポータルなし＝ダイアログは描いた場所に入る）。
+ * `portals: true` で本番と同じく共有のポータル（body の末尾）に入れる。ダイアログの重なり順
+ * （DOM の順で前面が決まる。BUG-009）を確かめる試験で使う。
+ */
+export function renderApp(path: InitialEntry, options: { portals?: boolean } = {}) {
   setCsrfToken(null);
   const router = createTestRouter([path]);
   const client = createQueryClient();
   const utils = render(
-    <AppProviders client={client} testEnv>
-      <RouterProvider router={router} />
+    <AppProviders client={client} testEnv={!options.portals}>
+      {options.portals ? (
+        <MantineThemeProvider theme={portalsTestTheme}>
+          <RouterProvider router={router} />
+        </MantineThemeProvider>
+      ) : (
+        <RouterProvider router={router} />
+      )}
     </AppProviders>,
   );
   return { router, client, ...utils };

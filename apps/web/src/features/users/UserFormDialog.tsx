@@ -1,5 +1,6 @@
-import { Button, Group, Modal, NativeSelect, Text, TextInput } from '@mantine/core';
-import { useState, type FormEvent } from 'react';
+import { Button, Group, NativeSelect, Text, TextInput } from '@mantine/core';
+import { AppModal } from '../../components/AppModal';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../api/client';
 import { isApiError } from '../../api/problem';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -105,6 +106,18 @@ export function UserFormDialog({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<ErrorText | null>(null);
   const [confirmAdmin, setConfirmAdmin] = useState(false);
+  // 再認証が取り消されたら、送信のボタンへ焦点を戻す（設計 5.13・9.3。RVF-015・025）。
+  // 管理者にする確認を経た場合は、確認のダイアログ（焦点の戻り先）が閉じて消えている。
+  // 経ない場合（パスワードの再設定・管理者から他の権限への変更）も、送信中はボタンが無効で焦点を失うので同じく戻す
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const [restoreFocus, setRestoreFocus] = useState(0);
+  useEffect(() => {
+    if (restoreFocus === 0) return;
+    // Mantine の焦点戻し（閉じて 10ms 後）より先に動く。Mantine は焦点が body か閉じた時点の要素のときだけ
+    // 戻すので、ここで移した焦点は上書きされない。ボタンの無効（送信中）が解けてから行う
+    const timer = setTimeout(() => submitRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [restoreFocus]);
   // 入力が変わっていれば、キャンセル・Esc で破棄の確認を出す（設計 6.2）
   const { requestClose, discardDialog } = useDiscardClose(form.dirty, onClose);
 
@@ -164,7 +177,11 @@ export function UserFormDialog({
       onDone({ mode, user: result, ...(password !== undefined ? { password } : {}) });
     } catch (error) {
       setBusy(false);
-      if (isReauthCancelled(error)) return; // やめた：何も変わらず、入力は残す
+      if (isReauthCancelled(error)) {
+        // やめた：何も変わらず、入力は残す
+        setRestoreFocus((n) => n + 1);
+        return;
+      }
       handleError(error);
     }
   };
@@ -248,7 +265,7 @@ export function UserFormDialog({
 
   return (
     <>
-      <Modal
+      <AppModal
         opened
         onClose={busy ? () => undefined : requestClose}
         title={title}
@@ -332,12 +349,12 @@ export function UserFormDialog({
             <Button type="button" variant="default" onClick={requestClose} disabled={busy}>
               {m.cancel}
             </Button>
-            <Button type="submit" loading={busy} loaderProps={{ size: 'xs' }}>
+            <Button ref={submitRef} type="submit" loading={busy} loaderProps={{ size: 'xs' }}>
               {busy ? busyLabel : submitLabel}
             </Button>
           </Group>
         </form>
-      </Modal>
+      </AppModal>
       <ConfirmDialog
         opened={confirmAdmin}
         title={messages.users.confirm.adminTitle}

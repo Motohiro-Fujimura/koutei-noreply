@@ -1,4 +1,5 @@
-import { Button, Drawer, Group, Skeleton, Tabs } from '@mantine/core';
+import { AppDrawer } from '../components/AppDrawer';
+import { Button, Group, Skeleton, Tabs } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -85,7 +86,7 @@ export function TaskDetailPage() {
     );
   }
   return (
-    <Drawer
+    <AppDrawer
       opened
       onClose={requestClose}
       position="right"
@@ -101,7 +102,7 @@ export function TaskDetailPage() {
       closeButtonProps={{ 'aria-label': t.close }}
     >
       <div data-scr="SCR-09">{body}</div>
-    </Drawer>
+    </AppDrawer>
   );
 }
 
