@@ -20,7 +20,8 @@ jobs:
   check:
     name: lint・型検査・単体試験・ビルド
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 非公開リポジトリの ubuntu-latest は 2 vCPU。初回の実測を見てから戻す（手順書 4 章。RVF-044）
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -30,6 +31,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      # verify-image.sh の APP_CHECK（コンテナの node で動かす JavaScript）の構文確認（ST-01・RVF-012）。docker も依存の
+      # インストールも要らず数秒で終わるため、重い手順の前に置き、構文の誤りを image ジョブ（ビルドに十数分）より先に知らせる。
+      # ci.yml は paths の絞り込みがなく、docker/ の変更でも必ず走る。
+      - name: verify-image.sh の APP_CHECK の構文確認（docker/check-app-check-syntax.sh）
+        run: bash docker/check-app-check-syntax.sh
       - run: pnpm install --frozen-lockfile
       # Prisma Client の生成物（src/generated。git 管理外）が、lint（型情報を使う規則）・型検査・試験の前に必要
       - run: pnpm --filter @app/api prisma:generate
@@ -38,6 +44,27 @@ jobs:
       - run: pnpm typecheck
       # 試験はパッケージを1つずつ実行する（ルートの test が --workspace-concurrency=1。web の jsdom が他と並列で遅くなるのを避ける。RV1-010）
       - run: pnpm test
+      # 7a で Windows のため省略した 8 件（web 1：third-party-notices.test.ts／infra 7：すべて entrypoints.test.ts の
+      # LD_PRELOAD × 6・/proc/self/environ × 1。sh・POSIX 前提の試験）を、Linux で「省略 0・失敗 0」で実行できたことの記録
+      # （ST-02。7b の S0 ③）。config.test.ts は念のため対象に含めている（省略は 0 件のはず）。
+      # 上の pnpm test と同じ試験を、対象のファイルだけもう一度、JSON の結果つきで流す（数十秒）。
+      # shell: bash を明示する（bash -eo pipefail になる。未指定は bash -e で pipefail が付かず、script の終了コード 1 が
+      # tee に隠れて、省略が残っていても緑になる。RVF-041）
+      - name: 省略 8 件の Linux での実行（省略 0・失敗 0 を確かめる。ST-02）
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          # PR のときは、マージ用の仮のコミットではなく PR の先頭のコミット（RVF-043）
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          pnpm --filter @app/web exec vitest run third-party-notices.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/skip-web.json"
+          pnpm --filter @app/infra exec vitest run test/config.test.ts test/entrypoints.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/skip-infra.json"
+          {
+            echo "### 省略 8 件の Linux での実行（ST-02）"
+            echo "- イベント: $EVENT_NAME"
+            echo "- コミット: $COMMIT_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          node scripts/ci-assert-no-skips.mjs "$RUNNER_TEMP/skip-web.json" "$RUNNER_TEMP/skip-infra.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: pnpm build
       # 本番の成果物に入る依存の脆弱性（開発用の依存は対象外。SEC-045・047）
       - run: pnpm audit --prod --audit-level=moderate
@@ -150,9 +177,11 @@ jobs:
         with:
           persist-credentials: false
       - name: アーキテクチャの確認（ネイティブのランナーであること）
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           echo "uname -m: $(uname -m)"
-          case "${{ matrix.arch }}:$(uname -m)" in
+          case "${ARCH}:$(uname -m)" in
             x86_64:x86_64 | arm64:aarch64) ;;
             *) echo "ランナーの向きが想定と違う" >&2; exit 1 ;;
           esac
@@ -192,3 +221,18 @@ jobs:
       # Alpine（busybox ash）での確認になる（RV6-016）
       - name: イメージの検査（docker/verify-image.sh）
         run: sh docker/verify-image.sh koutei-ci:test "${BUILD_ID}"
+      # CO-31・環境構成.md 11.2 (u) の通過の記録：ジョブの要約に、向き・コミット SHA・結果を残す（この行に来たのは検査が合格したとき）
+      - name: 通過の記録（ジョブの要約）
+        env:
+          ARCH: ${{ matrix.arch }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          {
+            echo "### image（${ARCH}）：ビルドと verify-image.sh が合格"
+            echo "- uname -m: $(uname -m)"
+            echo "- イベント: ${EVENT_NAME}"
+            echo "- コミット: ${COMMIT_SHA}"
+            echo "- ランナー: ${RUNNER_LABEL}"
+          } >> "$GITHUB_STEP_SUMMARY"
