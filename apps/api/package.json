@@ -35,12 +35,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "iconv-lite": "0.7.3",
     "prisma": "7.10.1",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   }
 }
