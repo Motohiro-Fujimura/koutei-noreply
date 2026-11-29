@@ -288,6 +288,75 @@ describe('#1 POST /auth/login：失敗（ID の有無を推測させない）', 
   });
 });
 
+describe('#1 POST /auth/login：制御文字を含むログイン ID（BUG-011）', () => {
+  // PostgreSQL の text は NUL（U+0000）を扱えず、DB の検索が 22021 で失敗して 500 になっていた。
+  const controls: [string, string][] = [
+    ['NUL', 'nul\u0000x'],
+    ['NUL（末尾）', 'nobody\u0000'],
+    ['NUL だけ', '\u0000'],
+    ['NUL（先頭。trim で除かれない）', '\u0000x'],
+    ['C1 制御文字（先頭。trim で除かれない）', '\u0085x'],
+    ['C0 制御文字（BEL）', 'bel\u0007x'],
+    ['途中の改行（LF）', 'lf\nx'],
+    ['途中のタブ', 'tab\tx'],
+    ['DEL', 'del\u007Fx'],
+    ['C1 制御文字', 'c1\u0085x'],
+  ];
+
+  it.each(controls)(
+    '%s を含む loginId は 400 VALIDATION_FAILED（loginId・INVALID_FORMAT）で、5xx にしない',
+    async (_n, id) => {
+      const r = await attempt(id, 'Wrong-Passw0rd-1');
+      expectProblem(r, 400, 'VALIDATION_FAILED');
+      expect(r.body.errors).toEqual([
+        expect.objectContaining({ field: 'loginId', code: 'INVALID_FORMAT' }),
+      ]);
+      expect(r.sid).toBeUndefined();
+    },
+  );
+
+  it('既存の利用者の ID に NUL を足しても、存在しない ID と同じ応答（ID の有無を推測させない）', async () => {
+    const u = await createUser(t);
+    const known = await attempt(`${u.loginId}\u0000`, u.password);
+    const unknown = await attempt(`nobody-${uniqueSuffix()}\u0000`, u.password);
+    for (const r of [known, unknown]) expectProblem(r, 400, 'VALIDATION_FAILED');
+    const shape = (r: Reply) => ({ ...r.body, requestId: '-', instance: '-' });
+    expect(shape(known)).toEqual(shape(unknown));
+  });
+
+  it('照合・失敗回数・監査ログに触れない（試行を数えず、ロックを進めない。Argon2 も呼ばない）', async () => {
+    const u = await createUser(t);
+    const id = `${u.loginId}\u0000`;
+    const auditBefore = await t.owner.auditLog.count();
+    const before = t.verifyCalls();
+    for (let i = 0; i < 6; i++)
+      expectProblem(await attempt(id, 'Wrong-Passw0rd-1'), 400, 'VALIDATION_FAILED');
+    expect(t.verifyCalls() - before).toBe(0);
+    expect(await t.owner.auditLog.count()).toBe(auditBefore);
+    expect(await t.owner.loginThrottle.count({ where: { loginKey: keyOf(id) } })).toBe(0);
+    expect(await t.owner.loginThrottle.count({ where: { loginKey: keyOf(u.loginId) } })).toBe(0);
+    // 制御文字の試行のあとも、本来の ID は普通にログインできる（ロックされていない）
+    const ok = await attempt(u.loginId, u.password);
+    expect(ok.status).toBe(200);
+  });
+
+  it('パスワードの NUL は照合に回し、401 LOGIN_FAILED（DB に渡さないため 5xx にならない）', async () => {
+    const u = await createUser(t);
+    const r = await attempt(u.loginId, 'Wrong\u0000Passw0rd-1');
+    expectProblem(r, 401, 'LOGIN_FAILED');
+    const row = await t.owner.loginThrottle.findUniqueOrThrow({
+      where: { loginKey: keyOf(u.loginId) },
+    });
+    expect(row.failedCount).toBe(1);
+  });
+
+  it('前後のタブ・改行は従来どおり空白として除く（trim は空白〔タブ・改行を含む〕だけを除き、先頭の NUL・C1 は除かれずに拒否される）', async () => {
+    const u = await createUser(t);
+    const r = await attempt(`\t${u.loginId}\n`, u.password);
+    expect(r.status).toBe(200);
+  });
+});
+
 describe('#1 POST /auth/login：ロック（5回で15分。NFR-008、REQ-001）', () => {
   it('5回目の失敗でロックし ACCOUNT_LOCKED（retryAfterSeconds・Retry-After）。以降はパスワードが正しくても拒否', async () => {
     const u = await createUser(t);

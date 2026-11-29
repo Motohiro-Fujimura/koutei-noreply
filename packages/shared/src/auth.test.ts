@@ -56,6 +56,36 @@ describe('ログイン・パスワード変更の入力（API 4.1 #1・#4）', (
     expect(codes(loginRequestSchema, {})).toEqual({ loginId: 'REQUIRED', password: 'REQUIRED' });
   });
 
+  it('ログイン：trim の後に残る制御文字（NUL・C0・LF・タブ・DEL・C1。先頭の NUL・C1 を含む）は INVALID_FORMAT（BUG-011）。前後の空白（タブ・改行）は除く', () => {
+    for (const id of [
+      'nul\u0000x',
+      '\u0000',
+      '\u0000x', // 先頭の NUL・C1 は trim で除かれない（RVF-090）
+      '\u0085x',
+      'a\u0000',
+      `${'a'.repeat(1025)}\u0000`, // 長すぎて制御文字も含むときは INVALID_FORMAT が先（requiredText と同じ順。RVF-087）
+      'bel\u0007x',
+      'lf\nx',
+      'cr\rx',
+      'tab\tx',
+      'del\u007Fx',
+      'c1\u0085x',
+      'c1\u009Fx',
+    ]) {
+      expect(codes(loginRequestSchema, { loginId: id, password: 'x' }), JSON.stringify(id)).toEqual(
+        { loginId: 'INVALID_FORMAT' },
+      );
+    }
+    // 前後の空白（タブ・改行を含む）は trim で除かれ、従来どおり受け付ける
+    expect(loginRequestSchema.parse({ loginId: '\tTaro\n', password: 'x' }).loginId).toBe('Taro');
+    // パスワードは加工も拒否もしない（DB に渡さず、照合だけに使う）
+    expect(loginRequestSchema.safeParse({ loginId: 'a', password: 'p\u0000w' }).success).toBe(true);
+    // 制御文字でない記号・全角は従来どおり通す（形式は検査しない）
+    expect(loginRequestSchema.safeParse({ loginId: 'Ｔａｒｏ　!', password: 'x' }).success).toBe(
+      true,
+    );
+  });
+
   it('パスワード変更：両方必須。新しいパスワードの規則はここでは見ない（サーバーが PASSWORD_* で返す）', () => {
     expect(
       changePasswordRequestSchema.safeParse({ currentPassword: 'a', newPassword: 'b' }).success,

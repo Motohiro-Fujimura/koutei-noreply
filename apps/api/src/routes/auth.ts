@@ -272,13 +272,26 @@ export function registerAuthRoutes(app: FastifyInstance, s: AuthServices): void 
     const now = s.now();
 
     // 試行は照合の前に確保する（SEC-053）。ユーザーの取得は並べて行う。
-    const [reservation, user] = await Promise.all([
+    // Promise.all だと、確保だけ成功して検索が失敗したとき、確保した試行を返す機会がなくなる（RVF-089・SEC-207）。
+    // 両方の結果を受けてから、確保が成功していて全体が失敗なら、誤りではない失敗として試行を返す。
+    const [reserved, found] = await Promise.allSettled([
       reserveAttempt(prisma, key),
       prisma.user.findUnique({
         where: { loginId: normalizeLoginId(body.loginId) },
         select: { ...AUTH_USER_SELECT, passwordHash: true, anonymizedAt: true },
       }),
     ]);
+    if (reserved.status === 'rejected') throw reserved.reason;
+    if (found.status === 'rejected') {
+      if (!reserved.value.locked) {
+        await refundAttempt(prisma, key).catch((err: unknown) => {
+          s.logger.warn({ err, requestId: req.id }, 'refund of a reserved attempt failed');
+        });
+      }
+      throw found.reason;
+    }
+    const reservation = reserved.value;
+    const user = found.value;
 
     if (reservation.locked) {
       // ロック中の ID への試行は、接続元ごとにさらに絞る（SEC-005）。重い計算の前に断る（SEC-003）。

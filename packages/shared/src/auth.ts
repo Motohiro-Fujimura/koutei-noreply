@@ -7,6 +7,7 @@ import { SESSION_LIMITS, SESSION_STATES, USER_ROLES } from './constants.js';
 import type { FieldErrorCode } from './errors.js';
 import {
   displayNameSchema,
+  hasControlChars,
   loginIdSchema,
   userRoleSchema,
   uuidSchema,
@@ -16,7 +17,7 @@ import {
 const typeError = (iss: { input?: unknown }): FieldErrorCode =>
   iss.input === undefined ? 'REQUIRED' : 'INVALID_TYPE';
 
-/** ログイン前の入力は形式を細かく検査しない（ID の有無を推測させないため。長さの上限だけ）。 */
+/** ログイン前の入力は形式を細かく検査しない（ID の有無を推測させないため。長さの上限と、loginId の制御文字だけ〔BUG-011〕）。 */
 const MAX_CREDENTIAL_INPUT = 1_024;
 
 const secretText = z
@@ -26,13 +27,25 @@ const secretText = z
 
 // ---- リクエスト ----
 
-/** #1 POST /auth/login。形式の検査（ID の形式など）はせず、照合の失敗は LOGIN_FAILED にまとめる。 */
+/**
+ * #1 POST /auth/login。形式の検査（ID の形式など）はせず、照合の失敗は LOGIN_FAILED にまとめる。
+ * ただし制御文字（NUL など）を含む ID は INVALID_FORMAT（BUG-011：NUL は DB の検索で 22021 の 500 になる。
+ * 登録できる ID は制御文字を含まないので、断っても ID の有無は分からない）。
+ */
 export const loginRequestSchema = z.strictObject({
   loginId: z
     .string({ error: typeError })
     .transform((s) => s.trim())
     .pipe(
-      z.string().min(1, { error: 'REQUIRED' }).max(MAX_CREDENTIAL_INPUT, { error: 'TOO_LONG' }),
+      z.string().superRefine((s, ctx) => {
+        if (s === '') ctx.addIssue({ code: 'custom', message: 'REQUIRED', input: s });
+        // 順番は requiredText と同じ（空 → 使えない文字 → 長さ）。
+        else if (hasControlChars(s)) {
+          ctx.addIssue({ code: 'custom', message: 'INVALID_FORMAT', input: s });
+        } else if (s.length > MAX_CREDENTIAL_INPUT) {
+          ctx.addIssue({ code: 'custom', message: 'TOO_LONG', input: s });
+        }
+      }),
     ),
   password: secretText,
 });

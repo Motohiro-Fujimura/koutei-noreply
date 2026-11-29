@@ -55,6 +55,16 @@ export function hasForbiddenChars(s: string, multiline: boolean): boolean {
   );
 }
 
+/**
+ * LF を含むすべての制御文字（C0・DEL・C1）を、位置を問わず含むか（BUG-011）。前後の空白の除去は、呼び出し側で先に行う。
+ * 形式を細かく検査しない入力（ログイン ID）にも使う。
+ * PostgreSQL の text は NUL（U+0000）を保存・比較できず（22021）、DB に渡すと 500 になるため、入力の検査で断る。
+ * 登録できるログイン ID（LOGIN_ID_PATTERN）は制御文字を含まないので、断っても ID の有無は分からない。
+ */
+export function hasControlChars(s: string): boolean {
+  return CONTROL_CHARS.test(s) || s.includes('\n');
+}
+
 /** 文字数は Unicode のコードポイントで数える（DB の char_length と一致）。 */
 export function codePointLength(value: string): number {
   return Array.from(value).length;

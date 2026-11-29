@@ -6,6 +6,7 @@ import {
   dateOnlySchema,
   dateTimeMinuteSchema,
   displayNameSchema,
+  hasControlChars,
   hoursSchema,
   isOrdered,
   loginIdSchema,
@@ -171,6 +172,30 @@ describe('loginIdSchema', () => {
   it('境界：3文字と64文字は通る', () => {
     expect(loginIdSchema.parse('abc')).toBe('abc');
     expect(loginIdSchema.parse('a'.repeat(64))).toHaveLength(64);
+  });
+});
+
+describe('hasControlChars（BUG-011）', () => {
+  it('C0（NUL・タブ・CR・LF を含む）・DEL・C1 を含めば true', () => {
+    for (const c of [
+      '\u0000',
+      '\u0001',
+      '\t',
+      '\r',
+      '\n',
+      '\u001F',
+      '\u007F',
+      '\u0080',
+      '\u009F',
+    ]) {
+      expect(hasControlChars(`a${c}b`), JSON.stringify(c)).toBe(true);
+    }
+  });
+
+  it('制御文字でなければ false（空白・全角・記号・書式文字は対象外）', () => {
+    for (const v of ['', 'taro', 'a b', 'Ｔａｒｏ　', 'a!@#', ' ', '​']) {
+      expect(hasControlChars(v), JSON.stringify(v)).toBe(false);
+    }
   });
 });
 
