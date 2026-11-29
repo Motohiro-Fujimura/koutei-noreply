@@ -11,6 +11,8 @@ import { API_DIR, API_ORIGIN, WEB_DIR, WEB_ORIGIN, WEB_PORT, apiServerEnv } from
 
 export default defineConfig({
   testDir: './specs',
+  // ST-04・ST-07 は専用の設定（playwright.st04.config.ts・playwright.st07.config.ts）でだけ動かす。通常の通しには入れない（RVF-066）
+  testIgnore: ['**/st04-*.spec.ts', '**/st07-*.spec.ts'],
   outputDir: './.output/test-results',
   // DB を1つ共有し、同じ利用者の TOTP は同じ区間を再利用できないため、直列で動かす
   fullyParallel: false,

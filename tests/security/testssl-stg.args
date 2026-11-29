@@ -1,0 +1,1 @@
+--protocols --server-defaults --headers --vulnerable --cipher-per-proto --warnings off --quiet

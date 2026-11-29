@@ -35,7 +35,8 @@ pnpm perf:load --scenario=mixed --vus=20 --iterations=100 --label=nfr001-002
 - 型検査：`pnpm typecheck:perf`
 - サーバーのメモリ（NFR-003・CO-29）は、別のウィンドウで `Get-Process node` の `WorkingSet64` を 1 秒ごとに記録して併記する。
 - **3100・5273（E2E）・3000・5173（開発）のポートには送らない**（`load.ts`・`serve.ts` が拒否する）。
-- `--base-url` が 127.0.0.1・localhost 以外のときは `--allow-remote=<ホスト名>` が要る。stg の正式測定で、環境の管理者の許可を得たときだけ使う。
+- `--base-url` が 127.0.0.1・localhost・[::1] 以外のときは、事前に `sh tests/perf/preflight.sh`（宛先の確認）を通し、`--allow-remote=<ホスト名>`（正規化した値が宛先と一致）を付ける。stg の正式測定で、環境の管理者の許可を得たときだけ使う。
+- 安全弁の単体試験：`pnpm test:perf`（`support.test.ts`。外へは接続しない）。
 
 ## 2. 投入するデータ（`pnpm perf:seed`）
 
@@ -99,6 +100,9 @@ NFR-001 は「表示完了まで」なので、API の応答時間に加えて *
 
 ## 5. 送信先の安全弁と、接続元 IP の扱い（SECG-004・SECT-006）
 
-- `load.ts`・`render.ts` は `support.ts` の `assertSafeTarget` を通る：ループバック以外は `--allow-remote=<同じホスト名>` が要り、さらにホスト名が stg・staging・perf・test を表すこと（区切りの前後で一致）を確かめる。prod・production を含む名前、仮の本番ドメイン、環境変数 `PERF_DENY_HOSTS`（カンマ区切りの FQDN。**本番の FQDN が決まったら設定する**）は拒否する。ポート 3000・3100・5173・5273 も拒否する。
+- `load.ts`・`render.ts` は `support.ts` の `assertSafeTarget` を通る。判定の順：①ポート 3000・3100・5173・5273 は拒否 → ②ループバック（127.0.0.1・localhost・[::1]）は通す → ③それ以外は `PERF_DENY_HOSTS`（カンマ区切りの本番の FQDN。有効な要素 1 件以上。仮の値・形の誤りは拒否。**本番の FQDN が決まったら設定する**）と `STG_FQDN` が必須 → ④宛先が `STG_FQDN` と一致（正規化した値どうし） → ⑤宛先が拒否の一覧・prod・production・仮の本番ドメインなら拒否 → ⑥`--allow-remote=<同じホスト名>`（正規化した値どうしで一致） → ⑦ホスト名が stg・staging・perf・test を表す（区切りの前後で一致）。
+- 正規化は、前後の空白・タブ・CR を除き、小文字にし、末尾の `.` を 1 つだけ除く（`preflight.sh` の `norm` と同じ。途中の空白は残り、形の誤りで拒否される）。
+- 事前の確認は `sh tests/perf/preflight.sh`（同じ規則のシェル版。負荷・ZAP・testssl の前に必ず通す）。安全弁の後戻りは `pnpm test:perf` で検出する。
+- `tests/eslint.config.js` が、`tests/perf` の素の `fetch` を禁止する（3xx を追わない `perfFetch` を使う。`support.ts` だけが例外）。`render.ts` のログインも `maxRedirects: 0`。
 - `X-Forwarded-For`：`load.ts` は API への要求にだけ付ける。`render.ts` はブラウザの文脈の既定のヘッダーとして付けるため、画面が送信先以外の origin へ要求を出していないことを監視し、出していれば警告して終了コード 1 にする。
 - **stg で 429 が出ても、製品の `TRUST_PROXY_HOPS` は上げない**（上げると、接続元 IP の偽装で回数制限を回避できる。stg の正式測定は ALB 経由の実際の接続元で測る。429 が出た場合は件数を PMO へ報告し、回数制限の見直しは製品の変更として判断する）。

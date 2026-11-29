@@ -20,6 +20,7 @@
     "e2e:setup": "pnpm --filter @app/api exec tsx ../../tests/e2e/setup/setup.ts",
     "e2e": "playwright test -c tests/e2e/playwright.config.ts --project=chrome",
     "e2e:edge": "playwright test -c tests/e2e/playwright.config.ts --project=edge",
+    "test:perf": "vitest run -c tests/perf/vitest.config.ts",
     "typecheck:perf": "tsc -p tests/perf/tsconfig.json",
     "perf:seed": "pnpm --filter @app/api exec tsx ../../tests/perf/seed.ts",
     "perf:serve": "pnpm --filter @app/api exec tsx ../../tests/perf/serve.ts",

@@ -44,6 +44,7 @@ import {
 } from 'playwright-core';
 import {
   assertSafeTarget,
+  perfFetch,
   OUTPUT_DIR,
   PERF_API_PORT,
   createRng,
@@ -384,9 +385,11 @@ async function newContext(
     }
   });
   // 画面ではなく API でログインし、Cookie を文脈に持たせる（ログインの時間は計測に入れない）
+  // 3xx は追わない（maxRedirects: 0。転送で別の宛先へ送らない。SEC-198・RVF-067）。3xx は下の判定で失敗になる
   const res = await ctx.request.post('/api/v1/auth/login', {
     data: { loginId, password },
     headers: { origin: ORIGIN },
+    maxRedirects: 0,
   });
   if (res.status() !== 200) throw new Error(`ログイン失敗 ${loginId}: HTTP ${res.status()}`);
   return ctx;
@@ -398,7 +401,7 @@ async function pickDashboardUser(state: PerfState): Promise<{ loginId: string; d
   let best = { loginId: given ?? state.members[0] ?? '', dueRows: -1 };
   const candidates = given === undefined ? state.members : [given];
   for (const [i, loginId] of candidates.entries()) {
-    const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
+    const res = await perfFetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -410,7 +413,7 @@ async function pickDashboardUser(state: PerfState): Promise<{ loginId: string; d
     if (res.status !== 200) continue;
     const cookie = res.headers.getSetCookie().find((c) => c.startsWith('__Host-sid='));
     if (cookie === undefined) continue;
-    const dash = await fetch(`${baseUrl}/api/v1/views/dashboard`, {
+    const dash = await perfFetch(`${baseUrl}/api/v1/views/dashboard`, {
       headers: {
         cookie: cookie.split(';')[0] as string,
         'x-forwarded-for': `10.51.0.${(i % 250) + 1}`,
@@ -480,10 +483,10 @@ async function main(): Promise<void> {
   process.stdout.write(
     `送信先 ${ORIGIN}／表示完了の計測／mode=${MODE}／nav 各 ${NAV_ITERATIONS} 回・cold 各 ${COLD_ITERATIONS} 回／計測者 1 名（1280×1000）\n`,
   );
-  const health = await fetch(`${baseUrl}/healthz`).catch(() => null);
-  if (health === null)
+  const health = await perfFetch(`${baseUrl}/healthz`).catch(() => null);
+  if (health === null || health.status >= 300)
     throw new Error(`${baseUrl} に接続できません。pnpm perf:serve を起動してください`);
-  const page0 = await fetch(`${baseUrl}/`).catch(() => null);
+  const page0 = await perfFetch(`${baseUrl}/`).catch(() => null);
   if (page0 === null || !(page0.headers.get('content-type') ?? '').includes('html')) {
     throw new Error(
       '画面が配信されていません。pnpm perf:serve を WEB_DIST_DIR=<画面の dist> 付きで起動してください',

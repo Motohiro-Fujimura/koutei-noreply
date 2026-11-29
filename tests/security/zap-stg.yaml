@@ -1,0 +1,55 @@
+# ZAP Automation Framework の計画（stg 専用。ST-11）。
+# 宛先は環境変数 STG_URL（https://<stgのFQDN>。run-diagnostics.sh が表示する起動コマンドで渡す）。値はここに書かない。
+# 本番は拒否：起動の前に tests/perf/preflight.sh が通ること（PERF_DENY_HOSTS に本番の FQDN。未設定なら始めない）。
+# 認証系（ログイン・MFA・パスワード・再認証・ログアウト）の診断は、この計画に含めない（別の計画。README）。
+# ログイン後の診断の認証は、診断の許可が出てから security-auditor・qa-engineer が別の計画で追加する
+# （TOTP の秘密は環境変数で渡す。アカウントは docs/09_release/stgのE2E用アカウント手順書.md）。
+env:
+  contexts:
+    - name: stg
+      urls:
+        - ${STG_URL}
+      # \Q…\E で FQDN の . などを文字どおりに扱う（別のホストを含めない。SEC-192）
+      includePaths:
+        - '\Q${STG_URL}\E(/.*)?'
+      # 認証系・ログアウトは能動の診断にかけない（1 分 20 回の制限・5 回失敗で 15 分ロック。ロックの試験は TC-308）
+      excludePaths:
+        - '\Q${STG_URL}\E/api/v1/auth/.*'
+      # 本番・外部は対象外。スコープ外への要求は出さない（予備診断で 0 件を確かめる。README）
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 20
+  - type: spider
+    parameters:
+      context: stg
+      maxDuration: 10
+      threadCount: 1
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 10
+  - type: activeScan
+    parameters:
+      context: stg
+      maxRuleDurationInMins: 5
+      maxScanDurationInMins: 60
+      threadPerHost: 1 # 回数制限（600 回/分）の目安 400 回/分以下に抑える（約 300〜400 回/分）
+      delayInMs: 200
+    policyDefinition:
+      defaultStrength: Low
+      defaultThreshold: Medium
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/out
+      reportFile: zap-stg
+    risks: [high, medium, low, info]
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/out
+      reportFile: zap-stg

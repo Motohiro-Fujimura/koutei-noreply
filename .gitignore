@@ -63,3 +63,6 @@ tests/perf/.output/
 
 # DB 試験のカバレッジ（apps/api の pnpm test:db:coverage）
 coverage-db/
+
+# 診断の出力（tests/security。ZAP の報告・testssl の JSON。FQDN・証拠が入る。SEC-191）
+.diag-out/

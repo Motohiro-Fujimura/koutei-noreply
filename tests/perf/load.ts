@@ -28,6 +28,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   assertSafeTarget,
+  perfFetch,
   OUTPUT_DIR,
   PERF_API_PORT,
   createRng,
@@ -116,7 +117,12 @@ class Client {
     let res: Response;
     let buf: Buffer;
     try {
-      res = await fetch(url, { method, headers, ...(body === undefined ? {} : { body }) });
+      res = await perfFetch(url, {
+        // 3xx は追わず、誤りとして数える（SEC-198。record の okStatuses に 3xx は無い）
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+      });
       buf = Buffer.from(await res.arrayBuffer());
     } catch {
       // 通信の失敗（接続の拒否・切断）は、測定全体を止めず、誤りとして数える（status 0）
@@ -763,8 +769,8 @@ async function main(): Promise<void> {
     `送信先 ${ORIGIN}／シナリオ ${scenario}／仮想利用者 ${VUS}／1 種類あたり ${ITERATIONS} 回／待ち ${THINK_MS}ms\n`,
   );
   // 疎通の確認（無ければ早く止める）
-  const health = await fetch(`${baseUrl}/healthz`).catch(() => null);
-  if (health === null)
+  const health = await perfFetch(`${baseUrl}/healthz`).catch(() => null);
+  if (health === null || health.status >= 300)
     throw new Error(`${baseUrl} に接続できません。pnpm perf:serve を起動してください`);
 
   const t0 = new Date();

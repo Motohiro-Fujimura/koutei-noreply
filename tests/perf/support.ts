@@ -43,12 +43,35 @@ export function perfDatabaseUrls(): { appUrl: string; ownerUrl: string } {
   return urls;
 }
 
+/** FQDN の許可の一覧（tests/perf/preflight.sh の fqdn_re と同じ。SEC-197）。正規化した後の文字列に使う。 */
+export const FQDN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/**
+ * 前後の空白・タブ・CR だけを除き、小文字にし、末尾の . を 1 つだけ除く（preflight.sh の norm と同じ）。
+ * 途中の空白は除かない（残るので、FQDN の許可の一覧に合わず拒否される）。
+ */
+export function normalizeFqdn(h: string): string {
+  return h
+    .replace(/^[ \t\r]+|[ \t\r]+$/g, '')
+    .toLowerCase()
+    .replace(/\.$/, '');
+}
+
+/**
+ * 負荷の道具の fetch（SEC-198）。3xx を追わない（redirect: 'manual'）。送信先の安全弁を通った宛先から別の宛先へ、
+ * 転送で負荷が飛ぶのを防ぐ。3xx の応答はそのまま返り、呼び出し側が誤りとして数える（成功は 200・201・204 のみ）。
+ */
+export function perfFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+  return fetch(input, { ...init, redirect: 'manual' });
+}
+
 /**
  * 負荷の送信先の安全弁（load.ts・render.ts 共通。SECG-004）。
  *  - ループバック（127.0.0.1・localhost・[::1]）は通す。
  *  - それ以外は ①--allow-remote=<同じホスト名> が要り、②ホスト名が stg・staging・perf・test を表す（区切りの前後で一致）こと、
  *    ③本番を表す名前（prod・production・infra の仮の本番ドメイン）や、環境変数 PERF_DENY_HOSTS（カンマ区切りの FQDN。
  *    本番の FQDN が決まったら設定）に当たらないこと。本番の FQDN が stg の名前を含まない限り、--allow-remote に本番を渡しても止まる。
+ *  - ループバック以外は PERF_DENY_HOSTS（有効な要素 1 件以上）・STG_FQDN の設定が必須で、宛先は STG_FQDN と一致すること（SEC-189）。
  *  - 3000・3100・5173・5273 のポートは拒否（開発・E2E 用）。
  */
 export function assertSafeTarget(target: URL, allowRemote: string | undefined): void {
@@ -57,19 +80,49 @@ export function assertSafeTarget(target: URL, allowRemote: string | undefined): 
     throw new Error(`ポート ${target.port} は開発・E2E 用です。負荷はかけられません`);
   }
   if (['127.0.0.1', 'localhost', '[::1]'].includes(host)) return;
-  const denied = [
-    'koutei.example.invalid',
-    ...(process.env['PERF_DENY_HOSTS'] ?? '')
-      .split(',')
-      .map((h) => h.trim().toLowerCase())
-      .filter((h) => h !== ''),
-  ];
-  if (denied.includes(host.toLowerCase()) || /(^|[.-])(prod|production)([.-]|$)/i.test(host)) {
+  // ループバック以外は、本番の拒否の一覧（PERF_DENY_HOSTS）と stg の FQDN（STG_FQDN）が設定済みでなければ通さない（SEC-189・AR-03・AR-04）
+  const hostN = normalizeFqdn(host);
+  const deniedEnv = (process.env['PERF_DENY_HOSTS'] ?? '')
+    .split(',')
+    .map(normalizeFqdn)
+    .filter((h) => h !== '');
+  if (deniedEnv.length === 0) {
+    throw new Error(
+      '本番の FQDN が未設定のため、ループバック以外へは負荷をかけられません（PERF_DENY_HOSTS に有効な要素がありません）',
+    );
+  }
+  // 拒否の一覧の各要素は、ホスト名の形で、仮の値でないこと（preflight.sh と同じ規則。SEC-203。値は表示しない）
+  for (const h of deniedEnv) {
+    if (/[<>]|example|invalid|localhost/.test(h)) {
+      throw new Error('PERF_DENY_HOSTS に仮の値があります。本番の FQDN だけを入れてください');
+    }
+    if (!FQDN_RE.test(h)) {
+      throw new Error(
+        'PERF_DENY_HOSTS に、ホスト名として正しくない要素があります（英数字・ハイフン・ドットだけ）',
+      );
+    }
+  }
+  const stgRaw = (process.env['STG_FQDN'] ?? '').trim();
+  if (stgRaw === '') {
+    throw new Error('STG_FQDN が未設定のため、ループバック以外へは負荷をかけられません');
+  }
+  const stg = normalizeFqdn(stgRaw);
+  if (!FQDN_RE.test(stg)) {
+    throw new Error('STG_FQDN はホスト名だけにしてください（英数字・ハイフン・ドット）');
+  }
+  if (!FQDN_RE.test(hostN)) {
+    throw new Error(`送信先 ${host} はホスト名として使えない形です`);
+  }
+  if (hostN !== stg) {
+    throw new Error(`送信先 ${host} は STG_FQDN と一致しないため、負荷はかけられません`);
+  }
+  const denied = ['koutei.example.invalid', ...deniedEnv];
+  if (denied.includes(hostN) || /(^|[.-])(prod|production)([.-]|$)/i.test(hostN)) {
     throw new Error(
       `送信先 ${host} は本番を表す名前です。負荷はかけられません（本番には使わない）`,
     );
   }
-  if (allowRemote !== host) {
+  if (allowRemote === undefined || normalizeFqdn(allowRemote) !== hostN) {
     throw new Error(
       `送信先 ${host} は手元の検証環境ではありません。stg などへの正式測定は --allow-remote=${host} を付け、` +
         '環境の管理者の許可を得てから実行してください（本番には使わない）',
