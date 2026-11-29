@@ -221,7 +221,7 @@ workflow 側も、既に `permissions: contents: read` を最上位に置き、�
 
 **前の順（SEC-182）**。検査のあとにコミットを増やさないため、次の順で行う。
 
-1. `git config user.email` を発注者の指定のアドレスに切り替える（6 章の決定 1。このリポジトリだけ。2026-11-29 に設定済み）。
+1. `git config user.email` が発注者の指定のアドレスであることを確かめる（6 章の決定 1。このリポジトリだけ。2026-11-29 に設定済み）。
 2. 送るものを**すべてコミット**する（切り替えのあとのコミットなので、新しいコミットは指定のアドレスになる）。
 3. **最後の HEAD で 1 章を流す**。970ecfd は検査済み（6 章 8）なので、`970ecfd..HEAD` の範囲だけを検査してもよい（1 章 3 の `git log` に範囲を付ける）。
 4. **その SHA（1 章 9）を、発注者への承認の材料にする**。
@@ -308,7 +308,7 @@ push で `ci.yml`（`on: push: branches: [main]`）が自動で動く。`infra.y
 
 | # | 項目（指摘） | 決定の内容 |
 |---|-------------|-----------|
-| 1 | **メールアドレス（SEC-168）：(A) 受け入れる** | ・**既存のコミットは書き換えない**。<br>・**2026-11-29 の発注者の指示で、noreply ではなく発注者の個人のドメインのアドレスに切り替えた**（このリポジトリだけ `git config --local`。値はこの文書に書かない）。当初の案は、このリポジトリだけ `git config user.email "<noreply アドレス>"` に切り替える（`--global` は付けない。新しいコミットから有効。確認は `git config user.email`）。noreply アドレスは、GitHub の Settings → Emails の **Keep my email addresses private** を**オン**にしたときに表示される `<ID>+<ユーザー名>@users.noreply.github.com`。<br>・**条件**：共有・公開・移管・bundle や zip の共有の前に、`git filter-repo --mailmap` で履歴を書き換える（破壊的。発注者の承認と、書き換え前の bundle の保管〔`F:\ClaudeCode_Archive`。D: は使わない〕が要る）。この条件を status.md に記録する。`.mailmap` を置くだけでは、オブジェクトにアドレスが残るので対策にならない。<br>・**「Block command line pushes that expose my email」はオフのまま**にする（オンだと、既存のコミットのアドレスが理由で初回の push が `GH007` で拒否される）。(B) で書き換えたあとにオンにする。<br>・1 章 5 の (c) に出るファイル（絶対パスを含む追跡中の 3 ファイル）も、この条件のときに一緒に直す |
+| 1 | **メールアドレス（SEC-168）：(A) 受け入れる** | ・**既存のコミットは書き換えない**。<br>・**2026-11-29 の発注者の指示で、noreply には切り替えず、これまでどおり会社のドメインのアドレスを使う**（このリポジトリだけ `git config --local`。値はこの文書に書かない。19ee512 の 1 件だけ、一時的に設定した別のアドレスで記録されている）。当初の案は、このリポジトリだけ `git config user.email "<noreply アドレス>"` に切り替える（`--global` は付けない。新しいコミットから有効。確認は `git config user.email`）。noreply アドレスは、GitHub の Settings → Emails の **Keep my email addresses private** を**オン**にしたときに表示される `<ID>+<ユーザー名>@users.noreply.github.com`。<br>・**条件**：共有・公開・移管・bundle や zip の共有の前に、`git filter-repo --mailmap` で履歴を書き換える（破壊的。発注者の承認と、書き換え前の bundle の保管〔`F:\ClaudeCode_Archive`。D: は使わない〕が要る）。この条件を status.md に記録する。`.mailmap` を置くだけでは、オブジェクトにアドレスが残るので対策にならない。<br>・**「Block command line pushes that expose my email」はオフのまま**にする（オンだと、既存のコミットのアドレスが理由で初回の push が `GH007` で拒否される）。(B) で書き換えたあとにオンにする。<br>・1 章 5 の (c) に出るファイル（絶対パスを含む追跡中の 3 ファイル）も、この条件のときに一緒に直す |
 | 2 | **資格情報（SEC-175）** | **このリポジトリだけの fine-grained PAT**（Repository access は Only select repositories でこのリポジトリのみ、Permissions は **Contents: Read and write** と **Workflows: Read and write** だけ〔Metadata: Read は自動で付く。ほかは付けない〕、**期限は短く**〔例：30 日〕）を、**発注者が自分で作り**、Git Credential Manager に保存する。**PMO には渡さない**。トークンをコマンドライン・ファイル・チャットに書かない。期限が切れたら作り直す。GCM に古い OAuth の資格情報が残っていないことの確認・認証の画面で「Token」を選ぶこと・拒否されたら OAuth で送り直さず 5 章で止まること（3 章。SEC-180） |
 | 3 | **deny の追加（SEC-171）：追加済み** | 2.2 の 1 に書いた行（SEC-171・179・181・186）を設定済み（PMO が設定。本書の作成者は設定を変えていない） |
 | 4 | **Actions の許可（2.3）** | (a) Allow OWNER, and select non-OWNER, actions and reusable workflows（許可を絞る）／(b) Allow all（SHA 固定で代替）。**決定：(a) 絞る**（2026-11-29、発注者）。GitHub 作成の Actions と `pnpm/action-setup` だけを許可する |
