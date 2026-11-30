@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { loadState } from '../support/accounts.js';
+import { userId } from '../support/data.js';
 import { WEB_ORIGIN } from '../support/env.js';
 import { clearLoginThrottles, setReauthAgo } from '../support/time.js';
 import { decodeBase32, nextTotpCode, stepAt, totpCodeForStep } from '../support/totp.js';
@@ -59,10 +60,26 @@ function save(): void {
   if (VALUES_FILE === undefined) return;
   mkdirSync(dirname(VALUES_FILE), { recursive: true });
   writeFileSync(VALUES_FILE, JSON.stringify({ entries }), { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(`${VALUES_FILE}.probes.json`, JSON.stringify({ probes }), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
   writeFileSync(`${VALUES_FILE}.ops.txt`, log.join('\n'), { encoding: 'utf8', mode: 0o600 });
 }
 
 const log: string[] = []; // 操作と状態コードだけ（値は含めない）
+/**
+ * BUG-013・SEC-217 の確認用：要求の識別子（x-request-id）と、ログの行に `userId` が入っているべきか。
+ * 内部 ID・要求の識別子だけで、秘密ではない。`st04-userid.mjs` が API の標準出力と突き合わせる。
+ */
+interface Probe {
+  label: string;
+  status: number;
+  reqId: string;
+  /** 入っているべき利用者の内部 ID。null は「入っていてはならない」（未認証・無効なセッション） */
+  expectUserId: string | null;
+}
+const probes: Probe[] = [];
 type Json = Record<string, unknown>;
 
 /** 返ってきた JSON の中の秘密らしい文字列を、検索の対象に足す（型は項目名で決める）。 */
@@ -110,6 +127,8 @@ interface CallOpts {
   csrf?: boolean;
   origin?: string | null;
   raw?: string;
+  /** 要求の識別子を記録し、ログの `userId` を確かめる（expectUserId：入るべき ID、null は入ってはならない） */
+  probe?: { label: string; expectUserId: string | null };
 }
 
 class Client {
@@ -159,6 +178,14 @@ class Client {
       parsed = text ? JSON.parse(text) : null;
     } catch {
       parsed = null;
+    }
+    if (opts.probe) {
+      probes.push({
+        label: opts.probe.label,
+        status: res.status(),
+        reqId: res.headers()['x-request-id'] ?? '',
+        expectUserId: opts.probe.expectUserId,
+      });
     }
     harvest(`${this.name} ${method} ${path}`, parsed);
     log.push(`${this.name}\t${method} ${path}\t${res.status()}`);
@@ -289,14 +316,32 @@ async function scenario(): Promise<void> {
     newPassword: memberNew,
   });
   log.push(`パスワード変更の結果\t${ch.status}`);
+  // パスワード変更で CSRF のトークンが替わるため取り直す（取り直さないと以後の 403 が CSRF 由来になり、ログアウトも通らない）
+  await m.token(true);
+  const memberUid = await userId(member.loginId);
+  const adminUid = await userId(admin.loginId);
   await m.call('GET', `/users/${NIL_ID}`);
-  await m.call('GET', `/tasks/${NIL_ID}`);
-  await m.call('POST', '/users', {
-    loginId: rnd('x'),
-    displayName: 'x',
-    role: 'member',
-    initialPassword: rnd('Init-Pw-'),
-  }); // 権限なし
+  await m.call('GET', `/tasks/${NIL_ID}`, undefined, {
+    probe: { label: '担当者 GET /tasks/{なし}（404）', expectUserId: memberUid },
+  });
+  await m.call(
+    'POST',
+    '/users',
+    { loginId: rnd('x'), displayName: 'x', role: 'member', initialPassword: rnd('Init-Pw-') },
+    { probe: { label: '担当者 POST /users（権限なし 403）', expectUserId: memberUid } },
+  ); // 権限なし
+  await m.call(
+    'PATCH',
+    `/users/${NIL_ID}`,
+    { version: 1 },
+    {
+      csrf: false,
+      probe: { label: '担当者 PATCH /users（CSRF なし 403）', expectUserId: memberUid },
+    },
+  );
+  await m.call('GET', '/users', undefined, {
+    probe: { label: '担当者 GET /users（403）', expectUserId: memberUid },
+  });
   const oldCookies = (await m.ctx.storageState()).cookies;
   await m.call('POST', '/auth/logout');
   const stale = await pwRequest.newContext({
@@ -305,13 +350,23 @@ async function scenario(): Promise<void> {
   });
   const sc = new Client(stale, '古いセッション');
   await sc.call('GET', '/auth/session');
-  await sc.call('GET', '/tasks');
+  await sc.call('GET', '/tasks', undefined, {
+    probe: { label: '古い（ログアウト済みの）セッション GET /tasks（401）', expectUserId: null },
+  });
   const fakeSid = note('セッションの値', '偽のセッション', rnd('fake-sid-'));
   const fake = await pwRequest.newContext({
     baseURL: WEB_ORIGIN,
     extraHTTPHeaders: { Cookie: `__Host-sid=${fakeSid}` },
   });
-  await new Client(fake, '偽セッション').call('GET', '/tasks');
+  await new Client(fake, '偽セッション').call('GET', '/tasks', undefined, {
+    probe: { label: '偽のセッション GET /tasks（401）', expectUserId: null },
+  });
+  await new Client(await pwRequest.newContext({ baseURL: WEB_ORIGIN }), 'Cookie なし').call(
+    'GET',
+    '/tasks',
+    undefined,
+    { probe: { label: 'Cookie なし GET /tasks（401）', expectUserId: null } },
+  );
   const m2 = await newClient('担当者（再）');
   await m2.login(member.loginId, memberNew);
 
@@ -456,7 +511,18 @@ async function scenario(): Promise<void> {
 
   // ---- 6. そのほかの不正な要求
   await a.call('PATCH', '/users/not-a-uuid', { version: 1 });
-  await a.call('GET', `/projects/${NIL_ID}`);
+  await a.call('GET', `/projects/${NIL_ID}`, undefined, {
+    probe: { label: '管理者 GET /projects/{なし}（404）', expectUserId: adminUid },
+  });
+  await a.call(
+    'POST',
+    '/projects',
+    { name: 'x', categoryId: NIL_ID },
+    {
+      csrf: false,
+      probe: { label: '管理者 POST /projects（CSRF なし 403）', expectUserId: adminUid },
+    },
+  );
   await a.call('POST', '/projects', undefined, { raw: '{"name": ' });
   await a.call('POST', '/projects', { name: 12345 });
   await a.call('GET', `/tasks?cursor=${marker}&limit=abc`);
@@ -472,7 +538,15 @@ async function scenario(): Promise<void> {
     initialPassword: nulPw,
   });
   await a.call('POST', '/projects', { name: 'a\u0000b', categoryId: NIL_ID });
-  await c1.call('POST', '/auth/login', { loginId: 'nul\u0000x', password: nulPw });
+  // BUG-011：ログイン ID に NUL 文字を含めると 400（修正前は 500）。ログの error は 0 件（st04-userid.mjs で数える）
+  const nulLogin = await c1.call(
+    'POST',
+    '/auth/login',
+    { loginId: 'nul\u0000x', password: nulPw },
+    { probe: { label: 'NUL を含むログイン ID（400。BUG-011）', expectUserId: null } },
+  );
+  log.push(`NUL を含むログイン ID の結果\t${nulLogin.status}`);
+  expect(nulLogin.status).toBe(400);
   await a.call('GET', '/tasks?projectId=%00&q=%00');
   await a.call('GET', `/tasks?q=${'あ'.repeat(3000)}`);
   await a.call('PATCH', `/users/${NIL_ID}`, { version: 2147483648 });

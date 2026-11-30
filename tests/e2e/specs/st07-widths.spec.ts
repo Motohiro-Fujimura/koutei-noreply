@@ -140,19 +140,59 @@ test('ST-07 画面の幅 1280・1024・768px の確認', async ({ page, loginAs,
     );
     rec(w, 'ui004-cells', cells);
     const link = longRow.locator('a').first();
+    // 名札（UI-004。data-testid="dash-cell-tip"）：焦点・マウスで、全文・位置・title を記録する
+    const tipState = () =>
+      page.evaluate(() => {
+        const tip = document.querySelector('[data-testid="dash-cell-tip"]');
+        const act = document.activeElement?.closest('td[data-tip]') ?? null;
+        const cell = act ?? document.querySelector('td[data-tip]:hover');
+        if (!tip) return { tip: 0, cellTip: cell?.getAttribute('data-tip') ?? null };
+        const t = tip.getBoundingClientRect();
+        const c = cell?.getBoundingClientRect();
+        return {
+          tip: 1,
+          sameText: tip.textContent === (cell?.getAttribute('data-tip') ?? null),
+          fits: tip.scrollWidth <= tip.clientWidth + 1,
+          gapBelowOrAbove: c
+            ? Math.min(Math.abs(t.top - c.bottom), Math.abs(t.bottom - c.top))
+            : null,
+          leftDiff: c ? Math.round((t.left - Math.max(4, c.left)) * 10) / 10 : null,
+          insideViewport: t.left >= 0 && t.right <= document.documentElement.clientWidth,
+          ariaHidden: tip.getAttribute('aria-hidden'),
+          roleAttr: tip.getAttribute('role'),
+        };
+      });
     await link.focus();
     await page.waitForTimeout(700);
     rec(w, 'ui004-after-focus', {
-      tooltipRole: await page.locator('[role="tooltip"]').count(),
-      visibleTitleLike: await page.locator('.mantine-Tooltip-tooltip').count(),
+      ...(await tipState()),
+      mantineTooltip: await page.locator('.mantine-Tooltip-tooltip').count(),
       focusedHasTitleOnTd: await link.evaluate(
         (el) => el.closest('td')?.getAttribute('title') ?? null,
       ),
     });
     await section.screenshot({ path: join(OUT ?? '.', `7b前-ui004-焦点-${w}.png`) });
-    await longRow.hover();
-    await page.waitForTimeout(1500);
-    rec(w, 'ui004-after-hover', { tooltipRole: await page.locator('[role="tooltip"]').count() });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    rec(w, 'ui004-after-esc', await tipState());
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // マウス：名前のセル・プロジェクトのセル
+    for (const [name, idx] of [
+      ['name', 1],
+      ['project', 2],
+    ] as const) {
+      const box = await longRow.locator('td').nth(idx).boundingBox();
+      if (box) {
+        await page.mouse.move(box.x - 30, box.y - 50);
+        await page.mouse.move(box.x + 12, box.y + box.height / 2, { steps: 5 });
+        await page.waitForTimeout(500);
+        rec(w, `ui004-hover-${name}`, await tipState());
+        await section.screenshot({ path: join(OUT ?? '.', `7b前-ui004-マウス-${name}-${w}.png`) });
+      }
+    }
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(300);
+    rec(w, 'ui004-after-leave', await tipState());
 
     // UI-009：行数の読み上げ属性。UI-013：色見本の大きさ
     rec(
