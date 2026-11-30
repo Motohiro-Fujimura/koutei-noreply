@@ -54,6 +54,13 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** ガードを通ったセッション（`public` や、`optional` でセッションなしのときは undefined）。 */
     auth?: AuthContext;
+    /**
+     * エラーのログに載せる利用者の内部 ID（BUG-013、NFR-013）。有効なセッションを持つ要求（制限状態を含む）にだけ、セッションが有効と確かめた時点で入れる。
+     * Cookie がない、または無効・失効したセッション（UNAUTHENTICATED）には入れない。
+     * `auth` は全部の検査が通ったあとにしか入れない（ハンドラーに渡る意味を保つ）ので、CSRF・権限の失敗でも
+     * 「誰の要求か」をログに残せるよう別に持つ。表示名・ログイン ID は持たない。
+     */
+    logUserId?: string;
   }
 }
 
@@ -130,6 +137,7 @@ export function registerAuthGuard(app: FastifyInstance, services: AuthServices):
       throw unauthenticated(verdict.reason);
     }
     const { state } = verdict;
+    req.logUserId = loaded.user.id;
 
     // 2. 状態による制限。ok の状態でその API が許されていなければ（例：登録済みの管理者が第二要素の確認を呼ぶ）FORBIDDEN。
     const allowedStates = policy.states ?? (['ok'] as const);

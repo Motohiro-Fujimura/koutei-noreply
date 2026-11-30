@@ -109,3 +109,12 @@ export function useDialogEscape(opened: boolean, layer: number): boolean {
   // 登録の前（開いた直後の 1 描画）は、ほかにダイアログがなければ最前面として扱う
   return top === id || (opened && top === null);
 }
+
+/** 最前面のダイアログの id を読む（開閉に追従する。名札など、ダイアログと同時に出さない部品が使う） */
+export function useTopmostDialogId(): string | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => topId,
+    () => null,
+  );
+}

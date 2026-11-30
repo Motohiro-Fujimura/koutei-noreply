@@ -4,6 +4,9 @@
   --c-surface: #fffdf8;
   --c-surface-2: #faf6ee;
   --c-ink: #26221a;
+  --tip-bg: var(--c-ink); /* 名札の色（設計 8.4。UI-004） */
+  --tip-fg: #ffffff;
+  --tip-edge: 4px; /* 名札と画面の端の余白。TS（CellTip）も読む */
   --c-ink-dim: #726b5c;
   --c-ink-faint: #a39c8a; /* 飾り・無効のみ。文字には使わない */
   --c-line: #e2dac7;
@@ -1179,4 +1182,18 @@ body {
   border: 1px solid transparent;
   color: var(--mantine-color-disabled-color);
   background: var(--mantine-color-disabled);
+}
+
+/* 期限一覧の名札（設計 7.5 ②。UI-004）。枠に 1 つだけ。文字は折り返して全文を出す */
+.dash-cell-tip {
+  max-width: min(320px, calc(100vw - 2 * var(--tip-edge)));
+  width: max-content;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
 }

@@ -42,11 +42,16 @@ function sendProblem(
 ): FastifyReply {
   const instance = pathOnly(req.url);
   const problem = toProblem(err, { requestId: req.id, instance });
+  // 有効なセッションを持つ要求（制限状態を含む）だけ、利用者の内部 ID を載せる（BUG-013、NFR-013）。Cookie がない、または無効・失効したセッションには載せない。
+  const who = req.logUserId === undefined ? {} : { userId: req.logUserId };
   if (problem.unexpected) {
     // 内容はログにだけ残す。利用者には requestId だけを示す（基本設計 6章）。
-    req.log.error({ err }, 'unexpected error');
+    req.log.error({ ...who, err }, 'unexpected error');
   } else {
-    req.log.info({ errorCode: problem.body.code, status: problem.status }, 'request rejected');
+    req.log.info(
+      { ...who, errorCode: problem.body.code, status: problem.status },
+      'request rejected',
+    );
   }
   // 回数制限・混雑は警報の元にする（SEC-006・SEC-062。ログ → メトリクスフィルター → アラーム）。接続元は AUDIT_LOG_IP が on のときだけ。
   if (problem.body.code === 'RATE_LIMITED' || problem.body.code === 'SERVICE_BUSY') {

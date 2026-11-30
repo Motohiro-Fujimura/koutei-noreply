@@ -12,6 +12,7 @@ import { useSession } from '../api/session';
 import { LoadErrorCard } from '../components/LoadErrorCard';
 import { PageHeading } from '../components/PageHeading';
 import { dashboardKey, fetchDashboard } from '../features/dashboard/api';
+import { CellTip, type CellTipHandle } from '../features/dashboard/CellTip';
 import { settingsQuery } from '../features/settings/api';
 import {
   formatMonthDayTime,
@@ -286,108 +287,118 @@ function DueTable({
       observeElementRect(instance, (rect) => cb(rect.height === 0 ? FALLBACK_RECT : rect)),
     getItemKey: (i) => rows[i]?.id ?? i,
   });
+  const tip = useRef<CellTipHandle>(null);
   const vItems = virt.getVirtualItems();
   const top = vItems[0]?.start ?? 0;
   const bottom = virt.getTotalSize() - (vItems[vItems.length - 1]?.end ?? 0);
   return (
-    <div
-      ref={wrapRef}
-      className="dash-due-scroll"
-      // 固定した見出しの行（行と同じ高さ）に、焦点のある行が隠れないように（WCAG 2.4.11。UI-005・RVG-014）
-      style={{ scrollPaddingTop: ROW_HEIGHT }}
-    >
-      <table
-        className="task-table dash-due-table"
-        aria-labelledby="dash-due-title"
-        aria-rowcount={rows.length + 1}
+    <>
+      <div
+        ref={wrapRef}
+        className="dash-due-scroll"
+        // 固定した見出しの行（行と同じ高さ）に、焦点のある行が隠れないように（WCAG 2.4.11。UI-005・RVG-014）
+        style={{ scrollPaddingTop: ROW_HEIGHT }}
+        // 名札は枠に 1 つだけ。イベントの委譲で出す（設計 7.5 ②。UI-004）
+        onMouseOver={(e) => tip.current?.hover(e.target)}
+        onFocus={() => tip.current?.refresh()}
+        onMouseLeave={(e) => tip.current?.leave(e.relatedTarget)}
+        onBlur={() => tip.current?.refresh()}
       >
-        <colgroup>
-          <col className="dash-col-due" />
-          <col className="dash-col-name" />
-          <col className="dash-col-project" />
-          <col className="dash-col-end" />
-          <col className="dash-col-assignee" />
-          <col className="dash-col-status" />
-        </colgroup>
-        <thead>
-          <tr aria-rowindex={1}>
-            <th scope="col">{t.due}</th>
-            <th scope="col">{t.name}</th>
-            <th scope="col">{t.project}</th>
-            <th scope="col">{t.end}</th>
-            <th scope="col">{t.assignee}</th>
-            <th scope="col">{t.status}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {top > 0 ? (
-            <tr aria-hidden="true">
-              <td colSpan={6} style={spacer(top)} />
+        <table
+          className="task-table dash-due-table"
+          aria-labelledby="dash-due-title"
+          aria-rowcount={rows.length + 1}
+        >
+          <colgroup>
+            <col className="dash-col-due" />
+            <col className="dash-col-name" />
+            <col className="dash-col-project" />
+            <col className="dash-col-end" />
+            <col className="dash-col-assignee" />
+            <col className="dash-col-status" />
+          </colgroup>
+          <thead>
+            <tr aria-rowindex={1}>
+              <th scope="col">{t.due}</th>
+              <th scope="col">{t.name}</th>
+              <th scope="col">{t.project}</th>
+              <th scope="col">{t.end}</th>
+              <th scope="col">{t.assignee}</th>
+              <th scope="col">{t.status}</th>
             </tr>
-          ) : null}
-          {vItems.map((vi, n) => {
-            const task = rows[vi.index];
-            if (!task) return null;
-            // 焦点の行を足すと番号が飛ぶ（keepFocusedRow）。前の行との間の高さを空白の行で埋める
-            const prevEnd = n > 0 ? (vItems[n - 1]?.end ?? vi.start) : vi.start;
-            const gap = vi.start - prevEnd;
-            const due = dueOf(
-              task.plannedEndDate,
-              data.today,
-              data.dueSoonDays,
-              task.status.isDone,
-            );
-            return (
-              <Fragment key={task.id}>
-                {gap > 0 ? (
-                  <tr aria-hidden="true">
-                    <td colSpan={6} style={spacer(gap)} />
+          </thead>
+          <tbody>
+            {top > 0 ? (
+              <tr aria-hidden="true">
+                <td colSpan={6} style={spacer(top)} />
+              </tr>
+            ) : null}
+            {vItems.map((vi, n) => {
+              const task = rows[vi.index];
+              if (!task) return null;
+              // 焦点の行を足すと番号が飛ぶ（keepFocusedRow）。前の行との間の高さを空白の行で埋める
+              const prevEnd = n > 0 ? (vItems[n - 1]?.end ?? vi.start) : vi.start;
+              const gap = vi.start - prevEnd;
+              const due = dueOf(
+                task.plannedEndDate,
+                data.today,
+                data.dueSoonDays,
+                task.status.isDone,
+              );
+              return (
+                <Fragment key={task.id}>
+                  {gap > 0 ? (
+                    <tr aria-hidden="true">
+                      <td colSpan={6} style={spacer(gap)} />
+                    </tr>
+                  ) : null}
+                  <tr
+                    ref={virt.measureElement}
+                    data-index={vi.index}
+                    data-task-id={task.id}
+                    aria-rowindex={vi.index + 2}
+                    className={due?.kind === 'overdue' ? 'row-overdue' : 'row-soon'}
+                  >
+                    <td data-tip={due ? dueText(due) : undefined}>
+                      <DueBadge due={due} />
+                    </td>
+                    <td data-tip={task.name}>
+                      <Anchor
+                        href={`/tasks/${encodeURIComponent(task.id)}`}
+                        aria-label={m.dueList.open(task.name)}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          tip.current?.dismiss();
+                          onOpen(task.id);
+                        }}
+                      >
+                        <bdi>{task.name}</bdi>
+                      </Anchor>
+                    </td>
+                    <td data-tip={task.project.name}>
+                      <bdi>{task.project.name}</bdi>
+                    </td>
+                    <td>{formatDate(task.plannedEndDate)}</td>
+                    <td data-tip={task.plannedAssignee?.displayName}>
+                      <UserName user={task.plannedAssignee} />
+                    </td>
+                    <td data-tip={task.status.name}>
+                      <StatusBadge status={task.status} color={colorOf(task.status.id)} />
+                    </td>
                   </tr>
-                ) : null}
-                <tr
-                  ref={virt.measureElement}
-                  data-index={vi.index}
-                  data-task-id={task.id}
-                  aria-rowindex={vi.index + 2}
-                  className={due?.kind === 'overdue' ? 'row-overdue' : 'row-soon'}
-                >
-                  <td title={due ? dueText(due) : undefined}>
-                    <DueBadge due={due} />
-                  </td>
-                  <td title={task.name}>
-                    <Anchor
-                      href={`/tasks/${encodeURIComponent(task.id)}`}
-                      aria-label={m.dueList.open(task.name)}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        onOpen(task.id);
-                      }}
-                    >
-                      <bdi>{task.name}</bdi>
-                    </Anchor>
-                  </td>
-                  <td title={task.project.name}>
-                    <bdi>{task.project.name}</bdi>
-                  </td>
-                  <td>{formatDate(task.plannedEndDate)}</td>
-                  <td title={task.plannedAssignee?.displayName}>
-                    <UserName user={task.plannedAssignee} />
-                  </td>
-                  <td title={task.status.name}>
-                    <StatusBadge status={task.status} color={colorOf(task.status.id)} />
-                  </td>
-                </tr>
-              </Fragment>
-            );
-          })}
-          {bottom > 0 ? (
-            <tr aria-hidden="true">
-              <td colSpan={6} style={spacer(bottom)} />
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-    </div>
+                </Fragment>
+              );
+            })}
+            {bottom > 0 ? (
+              <tr aria-hidden="true">
+                <td colSpan={6} style={spacer(bottom)} />
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      <CellTip ref={tip} frame={wrapRef} headerHeight={ROW_HEIGHT} rows={rows} />
+    </>
   );
 }
 

@@ -362,3 +362,62 @@ describe('接続元 IP（SEC-004）', () => {
     expect(await ipOf({ 'x-forwarded-for': '1.1.1.1' }, 0)).toBe('10.0.0.5');
   });
 });
+
+describe('エラーのログの利用者 ID（BUG-013・NFR-013）', () => {
+  const USER_ID = '11111111-2222-3333-4444-555555555555';
+
+  function rows(text: string): Record<string, unknown>[] {
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
+
+  async function setup() {
+    const { app, sink } = makeApp();
+    await withRoutes(app, (a) => {
+      // ガードの代わりに、認証済みの印だけを付ける（ガードの結合は *.db.test.ts で確かめる）。
+      a.get('/authed-4xx', (req) => {
+        req.logUserId = USER_ID;
+        throw new AppError('FORBIDDEN');
+      });
+      a.get('/authed-5xx', (req) => {
+        req.logUserId = USER_ID;
+        throw new Error('boom');
+      });
+      a.get('/anon-4xx', () => {
+        throw new AppError('FORBIDDEN');
+      });
+    });
+    return { app, sink };
+  }
+
+  it('認証済みの 4xx（request rejected）に userId が出る。Cookie・CSRF ヘッダーの値は出ない', async () => {
+    const { app, sink } = await setup();
+    await app.inject({
+      method: 'GET',
+      url: '/api/v1/authed-4xx',
+      headers: { cookie: '__Host-sid=SECRETSID', 'x-csrf-token': 'SECRETCSRF' },
+    });
+    const row = rows(sink.text()).find((r) => r['msg'] === 'request rejected');
+    expect(row).toMatchObject({ userId: USER_ID, errorCode: 'FORBIDDEN', status: 403 });
+    expect(sink.text()).not.toContain('SECRETSID');
+    expect(sink.text()).not.toContain('SECRETCSRF');
+  });
+
+  it('認証済みの 5xx（unexpected error）にも userId が出る', async () => {
+    const { app, sink } = await setup();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/authed-5xx' });
+    expect(res.statusCode).toBe(500);
+    const row = rows(sink.text()).find((r) => r['msg'] === 'unexpected error');
+    expect(row).toMatchObject({ userId: USER_ID });
+  });
+
+  it('未認証の 4xx には userId を出さない', async () => {
+    const { app, sink } = await setup();
+    await app.inject({ method: 'GET', url: '/api/v1/anon-4xx' });
+    const row = rows(sink.text()).find((r) => r['msg'] === 'request rejected');
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty('userId');
+  });
+});
