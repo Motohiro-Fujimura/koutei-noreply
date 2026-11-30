@@ -311,3 +311,5 @@
 | 2026-11-30 | 【発注者の判断】stg の管理者アカウントは試験用の 1 人（e2e-admin）だけ。試験の後は stg の削除で DB ごと消すか、認証の情報を発注者の管理下へ移す（stgのE2E用アカウント手順書 6 章に記入）。残る判断は stg と本番の FQDN | 発注者 / PMO |
 | 2026-11-30 | 【発注者の判断】FQDN：stg は stg.kout.si-m.com（AR-03）、本番は kout.si-m.com（AR-04）。はじめに例として出た example.co.jp の名前は、道具が仮の値として止める規則（SEC-203）に当たるため使わず、実際の名前に替えた。PMO：preflight を環境変数で流し、STG_FQDN=stg.kout.si-m.com・PERF_DENY_HOSTS=kout.si-m.com で OK、本番の名前を宛先にすると NG を確かめた。tests/perf/stg-target.env は .env の保護（権限の禁止）のため PMO は作れず、発注者か devops が作る。テスト計画書_7b の AR-03・04 に記入 | 発注者 / PMO |
 | 2026-11-30 | 【発注者の判断の変更】FQDN を変更：stg は stg.koutei.si-m.com（AR-03）、本番は koutei.si-m.com（AR-04）。前の stg.kout.si-m.com・kout.si-m.com は使わない（途中で示した koutei.example.co.jp の名前も使わない）。PMO：preflight を環境変数で流し、新しい名前で OK、本番の名前を宛先にすると NG を確かめた。テスト計画書_7b の AR-03・04 を書き換えた | 発注者 / PMO |
+| 2026-11-30 | 【コミット】発注者「コミットする」：b4d9880（匿名化の手順の決定・stg の決定・FQDN、6 ファイル）。569795b..b4d9880 の検査は秘密 0 件。作業ログは docs/commit-log/20261130-1723_b4d9880.md（次のコミットに入れる）。push はしていない | 発注者 / PMO |
+| 2026-11-30 | 【push の承認】発注者「push してよい」：b4d9880 と作業ログのコミットを origin の main へ送る | 発注者 |
