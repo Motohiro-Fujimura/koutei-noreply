@@ -6,6 +6,8 @@ stg の FQDN（AR-03。未定）を環境変数で受け、本番（AR-04。未�
 | -------- | ---- |
 | `run-diagnostics.sh` | 宛先の確認（`tests/perf/preflight.sh`）→ testssl.sh または ZAP の起動コマンドを**表示**する（実行は人が確認してから。Docker を自分では起動しない） |
 | `zap-stg.yaml` | ZAP の Automation Framework の計画。宛先は `${STG_URL}`（`https://<STG_FQDN>`）。能動の診断は強度 Low・同時 1・間隔 200ms（約 300〜400 回/分）。スパイダーは同時 1 |
+| `zap-prelim-auth.yaml` | **予備診断用**（ST-03。開発環境の koutei_perf のみ）。zap-stg.yaml を基に、宛先を `${ZAP_TARGET}`（`http://host.docker.internal:3300`＝ホストの 127.0.0.1:3300）に置き換えたもの。OpenAPI の取り込み・スパイダー・能動の診断。能動の診断の強度・同時数・間隔は stg 用と同じ |
+| `zap-prelim-run.mjs` | 予備診断の起動の補助。ログインして Cookie・CSRF を得て、ZAP の API で Replacer に入れ（YAML に秘密を書かない）、計画を実行し、全履歴（HAR）を `.diag-out/` に出す |
 | `testssl-stg.args` | testssl.sh の引数（宛先は含まない。run-diagnostics.sh が表示するコマンドで渡す） |
 
 表示されるコマンドは、**リポジトリの最上位で**実行する前提（`$(cat tests/security/testssl-stg.args)` と `$PWD` を使うため）。
@@ -30,4 +32,9 @@ stg の FQDN（AR-03。未定）を環境変数で受け、本番（AR-04。未�
 
 ## イメージの固定（案）
 
-イメージは版の名前（タグ）ではなく、`@sha256:` のダイジェストで固定する（タグは付け替えられる）。起動コマンドは `ghcr.io/zaproxy/zaproxy@sha256:<ダイジェスト>`・`drwetter/testssl.sh@sha256:<ダイジェスト>` の形で表示する。ダイジェストの値は、外に接続しない作業のため**空欄**。診断の許可が出た後、人が公式のレジストリで確かめた値を、実行の記録に書いて使う（この README には入れない）。
+イメージは版の名前（タグ）ではなく、`@sha256:` のダイジェストで固定する（タグは付け替えられる）。起動コマンドは `ghcr.io/zaproxy/zaproxy@sha256:<ダイジェスト>`・`drwetter/testssl.sh@sha256:<ダイジェスト>` の形で表示する。ダイジェストの値は下の表のとおり（予備診断の前に `docker pull ghcr.io/zaproxy/zaproxy:stable` で取得し、記録した）。正式診断の前に、公式のレジストリで確かめ直して表を更新する（`stable` は付け替えられる）。
+
+| イメージ | ダイジェスト | 取得日 | 大きさ |
+| -------- | ------------ | ------ | ------ |
+| `ghcr.io/zaproxy/zaproxy:stable`（ZAP 2.17.1） | `sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` | 2026-12-04（予備診断 ST-03） | 約 3.5 GB |
+| `drwetter/testssl.sh` | （空欄。取得していない） | ― | ― |

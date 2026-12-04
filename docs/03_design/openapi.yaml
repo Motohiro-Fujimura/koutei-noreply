@@ -1,0 +1,2599 @@
+openapi: 3.1.0
+info:
+  title: 工程管理システム API
+  version: 1.0.0
+  summary: Web 版工程管理システムの API 定義（診断・参照用）
+  description: |
+    **この定義は、ZAP などで API を診断するときに読み込む用途と、参照の用途のために、手で作ったものです。**
+    正（正本）は `docs/03_design/詳細設計_API.md`（v0.22 時点）と、実装（`apps/api/src/routes/`・`packages/shared/src/`）です。
+    食い違いがあれば、設計書と実装を正とし、この定義を直してください。
+    ADR-009 の「zod の定義から自動生成」は、まだ実装されていないため、この版は手書きです。
+
+    ## 共通の約束
+    - 入口は `/api/v1`（同一オリジン。CORS は使わない）。`GET /healthz` だけ `/api/v1` の外にあります（認証なし）。
+    - 認証は Cookie `__Host-sid`（HttpOnly・Secure・SameSite=Lax・Path=/）。`POST /auth/login` の応答で発行されます。
+    - `POST`・`PUT`・`PATCH`・`DELETE` は、ヘッダー `X-CSRF-Token`（ログイン・`GET /auth/session` の応答の `csrfToken`）が必要です。
+      加えて `Origin`（なければ `Sec-Fetch-Site`）が同一オリジンであることを検査します（両方なければ拒否）。`POST /auth/login` は Origin の検査だけです。
+      診断ツールは、`Origin` を対象のオリジンにして送ってください。
+    - 要求・応答の本文は `application/json; charset=utf-8`（CSV の入出力・アップロードを除く）。ほかの `Content-Type` は 415。JSON 本文は 1MB まで（超えると 413 `PAYLOAD_TOO_LARGE`）。
+    - JSON のキーは camelCase。ID は UUID（形式が UUID でないパスの ID は 404）。日付 `yyyy-mm-dd`、日時は ISO 8601（出力は日本時間のオフセット付き）。
+      工数は小数2桁の文字列（`"8.00"`）で、JSON の数値は受け付けません。
+    - 要求の未知のキー・未知のクエリは 400 `VALIDATION_FAILED`（`errors[].code` が `UNKNOWN_FIELD`）。
+    - `PATCH` は、省略＝変更なし、`null`＝未入力にする（必須項目の `null` は不可）。
+    - 版管理するリソースの更新はボディの `version`（整数）、`DELETE` はクエリの `version`。不一致は 409 `VERSION_CONFLICT`。
+    - エラーは RFC 9457（`application/problem+json`）＋ `code` ＋ `requestId`。`errors[]` は 400 の項目ごと・CSV の行ごとの誤り。
+    - 試行回数の制限：接続元ごとに、ログイン系（`/auth/login`・`/auth/mfa/*`・`/auth/password`・`/auth/reauth`）は1分20回、その他は1分600回を目安に 429 `RATE_LIMITED`（`Retry-After`）。
+      `/auth/mfa/*`・`/auth/reauth` は利用者ごとにも同時1件・1分5件。5回続けて認証に失敗すると15分ロック（401 `ACCOUNT_LOCKED`）。**診断では、ログインの繰り返しでアカウントがロックされることに注意してください。**
+    - 保守モードのとき、`/api/v1` の全 API が 503 `MAINTENANCE`（`GET /notices/active` を除く）。
+    - すべての `/api/` の応答に `Cache-Control: no-store`、`X-Request-Id`、`X-Api-Version: 1`。
+
+    ## 権限の略号（各操作の説明）
+    A＝管理者、M＝担当者、V＝閲覧者。「全」＝ログイン済みの全員（状態が `ok`）。「公」＝認証なし。
+    M・V はメンバーのプロジェクトの範囲だけ（メンバーでないプロジェクトの資源は 404）。
+    セッションの状態が制限状態（`mfa_verification_required`・`password_change_required`・`mfa_enrollment_required`）のとき、許された API 以外は 403（状態別の `code`）。
+    管理者の重要な操作は、直近5分以内の再認証（`POST /auth/reauth`）がないと 403 `REAUTH_REQUIRED`。
+
+    ## バージョニングと破壊的変更
+    v1 の中では互換のある変更（エンドポイント・キー・エラーコード・列挙値の追加）だけを行います。
+    破壊的な変更（キー・エンドポイントの削除や改名、型・単位の変更、必須キーの追加、入力検査の厳格化など）は `/api/v2` を新設し、
+    `Deprecation`・`Sunset` ヘッダーで予告します（詳細設計_API.md 2.4）。
+
+    ## 例の値
+    この定義の例の値はすべて架空のものです。秘密・実在の値は含みません。
+  license:
+    name: UNLICENSED
+servers:
+  - url: http://localhost:3000/api/v1
+    description: 開発時の API（診断では、対象の環境の URL に置き換える）
+security:
+  - sessionCookie: []
+tags:
+  - {name: Auth, description: 認証・セッション・第二要素（DES-054）}
+  - {name: Users, description: ユーザー管理（DES-055）}
+  - {name: Projects, description: プロジェクト・メンバー（DES-056）}
+  - {name: Processes, description: 工程（DES-056）}
+  - {name: Tasks, description: タスク（DES-057・058）}
+  - {name: Views, description: かんばん・ガント・ダッシュボード（DES-058）}
+  - {name: History, description: 変更履歴（DES-060）}
+  - {name: Settings, description: 状態・区分・期限間近日数（DES-059）}
+  - {name: Notices, description: お知らせ（DES-059）}
+  - {name: Sync, description: 変更確認（DES-061）}
+  - {name: CSV, description: CSV の出力・取り込み（DES-062〜064・066）}
+  - {name: Health, description: 基盤の正常性確認}
+
+paths:
+  /auth/login:
+    post:
+      operationId: authLogin
+      tags: [Auth]
+      summary: '#1 ログイン'
+      description: |
+        権限: 公。DES-054。成功すると Cookie `__Host-sid` を発行し、Session（`csrfToken` を含む）を返す。
+        ID・パスワードの誤りは理由を区別せず 401 `LOGIN_FAILED`。`loginId` に制御文字を含むと 400 `VALIDATION_FAILED`（`INVALID_FORMAT`）。
+        ロック中は 401 `ACCOUNT_LOCKED`、初期パスワードの期限切れは 401 `INITIAL_PASSWORD_EXPIRED`。CSRF トークンは不要（Origin の検査だけ）。
+      x-api-number: 1
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/SessionIssued'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/logout:
+    post:
+      operationId: authLogout
+      tags: [Auth]
+      summary: '#2 ログアウト'
+      description: '権限: 全（どの状態でも）。DES-054。セッションを削除し、Cookie を消す。'
+      x-api-number: 2
+      security: [{sessionCookie: [], csrfToken: []}]
+      responses:
+        '204':
+          description: ログアウトした。
+          headers: {Set-Cookie: {$ref: '#/components/headers/SetCookieClear'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/session:
+    get:
+      operationId: authGetSession
+      tags: [Auth]
+      summary: '#3 自分・セッション状態・CSRF トークンの取得'
+      description: '権限: 全（どの状態でも）。DES-054。操作に数える（無操作の期限を延ばす。ログイン期限の予告の［続ける］はこの API）。'
+      x-api-number: 3
+      responses:
+        '200': {description: 現在のセッション。, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/password:
+    post:
+      operationId: authChangePassword
+      tags: [Auth]
+      summary: '#4 自分のパスワード変更（初回を含む）'
+      description: |
+        権限: 全（状態が `password_change_required` または `ok`）。DES-054。
+        現在のパスワードの誤りは 400 `CURRENT_PASSWORD_INCORRECT`（失敗回数に数える）。新しいパスワードの規則違反は 400 `VALIDATION_FAILED`（`PASSWORD_*`）。
+        成功するとセッションを作り直し、新しい Cookie と Session を返す。
+      x-api-number: 4
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePasswordRequest'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/SessionIssued'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/mfa/verify:
+    post:
+      operationId: authMfaVerify
+      tags: [Auth]
+      summary: '#5 ログイン時の第二要素の確認'
+      description: '権限: A（状態が `mfa_verification_required`。担当者・閲覧者が呼ぶと 403）。DES-054。コードの誤りは 401 `MFA_CODE_INVALID`（失敗回数に数える）。成功するとセッションを作り直す。'
+      x-api-number: 5
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCodeRequest'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/SessionIssued'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/mfa/enroll:
+    post:
+      operationId: authMfaEnroll
+      tags: [Auth]
+      summary: '#6 第二要素の登録の開始（秘密の発行）'
+      description: |
+        権限: A（状態が `mfa_enrollment_required`）。DES-054。登録コードを照合し、TOTP の秘密と otpauth URI を返す。
+        登録コードの誤りは 401 `MFA_ENROLLMENT_CODE_INVALID`、期限切れ・使用済みは 401 `MFA_ENROLLMENT_CODE_EXPIRED`、登録済みは 409 `MFA_ALREADY_ENROLLED`。
+      x-api-number: 6
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/EnrollRequest'}}}}
+      responses:
+        '200': {description: TOTP の登録情報。, content: {application/json: {schema: {$ref: '#/components/schemas/MfaEnrollment'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/mfa/enroll/confirm:
+    post:
+      operationId: authMfaEnrollConfirm
+      tags: [Auth]
+      summary: '#7 第二要素の登録の確認（コードの入力）'
+      description: '権限: A（状態が `mfa_enrollment_required`）。DES-054。開始していなければ 409 `MFA_ENROLLMENT_NOT_STARTED`。成功するとセッションを作り直す。'
+      x-api-number: 7
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCodeRequest'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/SessionIssued'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /auth/reauth:
+    post:
+      operationId: authReauth
+      tags: [Auth]
+      summary: '#64 重要な管理操作の前の再認証（TOTP の再入力）'
+      description: '権限: A（状態が `ok`。担当者・閲覧者が呼ぶと 403）。DES-054。成功すると5分間、再認証が必要な操作を行える。'
+      x-api-number: 64
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCodeRequest'}}}}
+      responses:
+        '200': {description: 再認証の有効期限。, content: {application/json: {schema: {$ref: '#/components/schemas/ReauthResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /notices/active:
+    get:
+      operationId: noticesListActive
+      tags: [Notices]
+      summary: '#8 表示中のお知らせ（ログイン前を含む）'
+      description: '権限: 公（認証なし。セッション・CSRF を読まず、操作に数えない。保守中も応答する）。DES-059。表示開始の新しい順。'
+      x-api-number: 8
+      security: []
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: 表示期間内のお知らせ。, content: {application/json: {schema: {$ref: '#/components/schemas/ActiveNoticesResponse'}}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /users:
+    get:
+      operationId: usersList
+      tags: [Users]
+      summary: '#9 ユーザー一覧（管理）'
+      description: '権限: A。DES-055。最大50件、ページングなし、登録順。'
+      x-api-number: 9
+      responses:
+        '200': {description: ユーザーの一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/UserListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: usersCreate
+      tags: [Users]
+      summary: '#10 ユーザー登録'
+      description: |
+        権限: A。DES-055。`role` が `admin` のときは応答に `enrollmentCode`（登録コード。24時間で失効）を1度だけ含め、再認証（#64）が必須（403 `REAUTH_REQUIRED`）。
+        ログイン ID・表示名の重複は 409 `DUPLICATE_VALUE`。
+      x-api-number: 10
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateUserRequest'}}}}
+      responses:
+        '201': {description: 登録したユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/UserWithEnrollmentCode'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/directory:
+    get:
+      operationId: usersDirectory
+      tags: [Users]
+      summary: '#18 担当者・絞り込み用の名簿'
+      description: '権限: 全。DES-055。A は全員、M・V は自分がメンバーのプロジェクトの共通のメンバー（と自分）だけ。無効な利用者も含む。表示名順。'
+      x-api-number: 18
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: 名簿。, content: {application/json: {schema: {$ref: '#/components/schemas/DirectoryResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: usersGet
+      tags: [Users]
+      summary: '#11 ユーザー詳細'
+      description: '権限: A。DES-055。'
+      x-api-number: 11
+      responses:
+        '200': {description: ユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    patch:
+      operationId: usersUpdate
+      tags: [Users]
+      summary: '#12 表示名・権限の変更'
+      description: |
+        権限: A。DES-055。権限の変更は再認証（#64）が必須。自分自身の変更は 403 `SELF_OPERATION_NOT_ALLOWED`。匿名化済みは 409 `USER_ANONYMIZED`。
+        管理者に変えたときは `enrollmentCode` を1度だけ返す。
+      x-api-number: 12
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateUserRequest'}}}}
+      responses:
+        '200': {description: 変更後のユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/UserWithEnrollmentCode'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}/deactivate:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: usersDeactivate
+      tags: [Users]
+      summary: '#13 無効化'
+      description: '権限: A。DES-055。対象のセッションをすべて削除。対象が管理者のときは再認証（#64）が必須。自分自身は 403 `SELF_OPERATION_NOT_ALLOWED`、匿名化済みは 409 `USER_ANONYMIZED`。'
+      x-api-number: 13
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: 無効化したユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}/activate:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: usersActivate
+      tags: [Users]
+      summary: '#14 再有効化'
+      description: '権限: A。DES-055。対象が管理者のときは再認証（#64）が必須。匿名化済みは 409 `USER_ANONYMIZED`。'
+      x-api-number: 14
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: 再有効化したユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}/password-reset:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: usersPasswordReset
+      tags: [Users]
+      summary: '#15 パスワード再設定（新しい初期パスワード）'
+      description: '権限: A。DES-055。再認証（#64）が必須。対象のセッションをすべて削除し、ロックを解除する。自分自身は 403 `SELF_OPERATION_NOT_ALLOWED`。'
+      x-api-number: 15
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PasswordResetRequest'}}}}
+      responses:
+        '200': {description: 更新したユーザー（`mustChangePassword` が true）。, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}/mfa-reset:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: usersMfaReset
+      tags: [Users]
+      summary: '#16 第二要素の初期化'
+      description: '権限: A（自分以外。自分自身は 403 `SELF_OPERATION_NOT_ALLOWED`）。DES-055。再認証（#64）が必須。応答に新しい `enrollmentCode`（24時間）を1度だけ含める。'
+      x-api-number: 16
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: 初期化したユーザー（`mfaEnrolled` が false）。, content: {application/json: {schema: {$ref: '#/components/schemas/UserWithEnrollmentCode'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /users/{id}/anonymize:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: usersAnonymize
+      tags: [Users]
+      summary: '#17 匿名化'
+      description: '権限: A。DES-055。元に戻せない。再認証（#64）が必須。有効な利用者は 409 `USER_ACTIVE`（先に無効化）、匿名化済みは 409 `USER_ANONYMIZED`。'
+      x-api-number: 17
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: 匿名化したユーザー。, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /projects:
+    get:
+      operationId: projectsList
+      tags: [Projects]
+      summary: '#19 プロジェクト一覧'
+      description: '権限: 全（M・V はメンバーのものだけ）。DES-056。名前順。既定ではアーカイブを除く。'
+      x-api-number: 19
+      parameters:
+        - {$ref: '#/components/parameters/IncludeArchived'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: プロジェクトの一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/ProjectListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: projectsCreate
+      tags: [Projects]
+      summary: '#20 プロジェクト作成'
+      description: '権限: A。DES-056。名前はアーカイブ済みを含めて一意（409 `DUPLICATE_VALUE`）。区分が削除済みは 400（`INVALID_REFERENCE`）。'
+      x-api-number: 20
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateProjectRequest'}}}}
+      responses:
+        '201': {description: 作成したプロジェクト。, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: projectsGet
+      tags: [Projects]
+      summary: '#21 プロジェクト詳細'
+      description: '権限: 全（メンバー。メンバーでなければ 404）。DES-056。'
+      x-api-number: 21
+      responses:
+        '200': {description: プロジェクト。, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    patch:
+      operationId: projectsUpdate
+      tags: [Projects]
+      summary: '#22 プロジェクト編集'
+      description: '権限: A。DES-056。アーカイブ中は 409 `PROJECT_ARCHIVED`。版の不一致は 409 `VERSION_CONFLICT`。'
+      x-api-number: 22
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateProjectRequest'}}}}
+      responses:
+        '200': {description: 変更後のプロジェクト。, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/archive:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: projectsArchive
+      tags: [Projects]
+      summary: '#23 アーカイブ'
+      description: '権限: A。DES-056。すでにアーカイブ中は 409 `PROJECT_ARCHIVED`。'
+      x-api-number: 23
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: アーカイブしたプロジェクト。, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/restore:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: projectsRestore
+      tags: [Projects]
+      summary: '#24 復元'
+      description: '権限: A。DES-056。アーカイブ中でないプロジェクトには、変更なしの 200（版を進めない）。'
+      x-api-number: 24
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VersionRequest'}}}}
+      responses:
+        '200': {description: 復元したプロジェクト。, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/members:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: projectsListMembers
+      tags: [Projects]
+      summary: '#25 メンバー一覧'
+      description: '権限: 全（メンバー）。DES-056。`role` は A だけに返す。表示名順。'
+      x-api-number: 25
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: メンバーの一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/ProjectMemberListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: projectsAddMember
+      tags: [Projects]
+      summary: '#26 メンバー追加'
+      description: |
+        権限: A。DES-056。冪等。新しく追加（再追加を含む）は 201、すでにメンバーなら 200（変更なし）。
+        無効・匿名化済み・存在しない利用者は 400 `VALIDATION_FAILED`（`errors[]` の `userId`：`USER_INACTIVE`・`INVALID_REFERENCE`）。アーカイブ中は 409 `PROJECT_ARCHIVED`。
+      x-api-number: 26
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AddMemberRequest'}}}}
+      responses:
+        '200': {description: すでにメンバー（変更なし）。, content: {application/json: {schema: {$ref: '#/components/schemas/AddMemberResponse'}}}}
+        '201': {description: 追加した。, content: {application/json: {schema: {$ref: '#/components/schemas/AddMemberResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/members/{userId}:
+    parameters:
+      - {$ref: '#/components/parameters/IdPath'}
+      - {$ref: '#/components/parameters/UserIdPath'}
+    delete:
+      operationId: projectsRemoveMember
+      tags: [Projects]
+      summary: '#27 メンバー除外'
+      description: '権限: A。DES-056。メンバーでなければ 404（冪等とせず）。アーカイブ中は 409 `PROJECT_ARCHIVED`。除外してもタスクの担当者の値は変えない。'
+      x-api-number: 27
+      security: [{sessionCookie: [], csrfToken: []}]
+      responses:
+        '204': {description: 除外した。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/processes:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: processesList
+      tags: [Processes]
+      summary: '#28 工程一覧'
+      description: '権限: 全（メンバー）。DES-056。`sortOrder` 順。削除済みを除く。'
+      x-api-number: 28
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: 工程の一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/ProcessListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: processesCreate
+      tags: [Processes]
+      summary: '#29 工程の登録'
+      description: '権限: A。DES-056。末尾に追加。工程名の重複は 409 `DUPLICATE_VALUE`、アーカイブ中は 409 `PROJECT_ARCHIVED`。'
+      x-api-number: 29
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateProcessRequest'}}}}
+      responses:
+        '201': {description: 登録した工程。, content: {application/json: {schema: {$ref: '#/components/schemas/Process'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/processes/order:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    put:
+      operationId: processesReorder
+      tags: [Processes]
+      summary: '#30 工程の並べ替え'
+      description: '権限: A。DES-056。現在の全工程を新しい順に、各行の版つきで送る。一致しなければ 400（`ORDER_MISMATCH`）。版が違えば 409。'
+      x-api-number: 30
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReorderRequest'}}}}
+      responses:
+        '200': {description: 並べ替え後の全工程。, content: {application/json: {schema: {$ref: '#/components/schemas/ProcessReorderResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /processes/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    patch:
+      operationId: processesUpdate
+      tags: [Processes]
+      summary: '#31 工程の編集（名前）'
+      description: '権限: A。DES-056。'
+      x-api-number: 31
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateProcessRequest'}}}}
+      responses:
+        '200': {description: 変更後の工程。, content: {application/json: {schema: {$ref: '#/components/schemas/Process'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      operationId: processesDelete
+      tags: [Processes]
+      summary: '#32 工程の削除'
+      description: '権限: A。DES-056。所属タスクがあり `moveTasksToNone=true` でなければ 409 `PROCESS_HAS_TASKS`（`taskCount`）。`true` なら所属タスクを工程なしにして削除。'
+      x-api-number: 32
+      security: [{sessionCookie: [], csrfToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/VersionQuery'}
+        - name: moveTasksToNone
+          in: query
+          required: false
+          description: 所属タスクを工程なしに移して削除する（既定 false）。
+          schema: {type: boolean, default: false}
+      responses:
+        '204': {description: 削除した。}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /tasks:
+    get:
+      operationId: tasksList
+      tags: [Tasks]
+      summary: '#33 タスク一覧（絞り込み・並べ替え・ページ）'
+      description: '権限: 全（メンバー）。DES-058。空（null）は昇順・降順とも常に末尾。未知のクエリは 400 `UNKNOWN_FIELD`。'
+      x-api-number: 33
+      parameters:
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/IncludeArchived'}
+        - {$ref: '#/components/parameters/PlannedAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/ActualAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/Mine'}
+        - {$ref: '#/components/parameters/Due'}
+        - {$ref: '#/components/parameters/PlannedEndFrom'}
+        - {$ref: '#/components/parameters/PlannedEndTo'}
+        - {$ref: '#/components/parameters/StatusIdQuery'}
+        - {$ref: '#/components/parameters/Sort'}
+        - {$ref: '#/components/parameters/LimitTasks'}
+        - {$ref: '#/components/parameters/Offset'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: タスクの一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/TaskListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: tasksCreate
+      tags: [Tasks]
+      summary: '#34 タスク登録'
+      description: '権限: A・M（メンバーのプロジェクト）。DES-057。省略した任意項目は未入力（`statusId` は先頭の状態、`progress` は 0）。アーカイブ中は 409 `PROJECT_ARCHIVED`。'
+      x-api-number: 34
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateTaskRequest'}}}}
+      responses:
+        '201':
+          description: 登録したタスク。
+          headers: {Location: {description: '作成したタスクの URL（/api/v1/tasks/{id}）。', schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Task'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /tasks/export:
+    get:
+      operationId: tasksExportCsv
+      tags: [CSV]
+      summary: '#58 CSV 出力'
+      description: |
+        権限: 全（メンバー）。DES-062。`GET /tasks` と同じ絞り込み・並べ替え（`limit`・`offset` は受け付けず 400 `UNKNOWN_FIELD`）。
+        本文は全件を作ってから1回で返す。利用者ごとに同時1本・1分5回、全体で同時2本（暫定値）。超えると 429 `RATE_LIMITED`（`Retry-After: 1`）。
+      x-api-number: 58
+      parameters:
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/IncludeArchived'}
+        - {$ref: '#/components/parameters/PlannedAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/ActualAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/Mine'}
+        - {$ref: '#/components/parameters/Due'}
+        - {$ref: '#/components/parameters/PlannedEndFrom'}
+        - {$ref: '#/components/parameters/PlannedEndTo'}
+        - {$ref: '#/components/parameters/StatusIdQuery'}
+        - {$ref: '#/components/parameters/Sort'}
+      responses:
+        '200':
+          description: 20列の CSV（UTF-8）。ファイル名は `tasks-yyyymmdd-hhmm.csv`（日本時間）。
+          headers:
+            Content-Disposition: {description: 'attachment; filename="tasks-yyyymmdd-hhmm.csv"', schema: {type: string}}
+          content: {text/csv: {schema: {type: string}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /tasks/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: tasksGet
+      tags: [Tasks]
+      summary: '#35 タスク詳細'
+      description: '権限: 全（メンバー。メンバーでなければ 404）。DES-057。'
+      x-api-number: 35
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: タスク。, content: {application/json: {schema: {$ref: '#/components/schemas/Task'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    patch:
+      operationId: tasksUpdate
+      tags: [Tasks]
+      summary: '#36 タスク編集（状態・日程を含む）'
+      description: '権限: A・M。DES-057。`projectId` は変更できない（`UNKNOWN_FIELD`）。削除済みは 409（`conflict.deleted` が true）。アーカイブ中は 409 `PROJECT_ARCHIVED`。'
+      x-api-number: 36
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateTaskRequest'}}}}
+      responses:
+        '200': {description: 変更後のタスク。, content: {application/json: {schema: {$ref: '#/components/schemas/Task'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      operationId: tasksDelete
+      tags: [Tasks]
+      summary: '#38 タスク削除（論理削除）'
+      description: '権限: A。DES-057。削除済み・版の不一致は 409 `VERSION_CONFLICT`。'
+      x-api-number: 38
+      security: [{sessionCookie: [], csrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/VersionQuery'}]
+      responses:
+        '204': {description: 削除した。}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /tasks/{id}/move:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: tasksMove
+      tags: [Tasks]
+      summary: '#37 かんばんの移動（状態の変更と順序）'
+      description: '権限: A・M。DES-057。`afterTaskId`＝直前のカード、`beforeTaskId`＝直後のカード。どちらもなければ移動先の列の末尾。前後が合わなければ 409 `POSITION_STALE`。'
+      x-api-number: 37
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MoveTaskRequest'}}}}
+      responses:
+        '200': {description: 移動後のタスク。, content: {application/json: {schema: {$ref: '#/components/schemas/Task'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /tasks/{id}/history:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: tasksHistory
+      tags: [History]
+      summary: '#39 タスクの変更履歴'
+      description: '権限: 全（メンバー）。DES-060。`importTaskCount` は常に null。'
+      x-api-number: 39
+      parameters:
+        - {$ref: '#/components/parameters/LimitPage50'}
+        - {$ref: '#/components/parameters/Offset'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: 変更履歴。, content: {application/json: {schema: {$ref: '#/components/schemas/HistoryResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /projects/{id}/history:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: projectsHistory
+      tags: [History]
+      summary: '#40 プロジェクトの変更履歴（削除済みを含む）'
+      description: '権限: A。DES-060。'
+      x-api-number: 40
+      parameters:
+        - {$ref: '#/components/parameters/LimitPage50'}
+        - {$ref: '#/components/parameters/Offset'}
+        - name: entityType
+          in: query
+          required: false
+          schema: {type: string, enum: [task, process]}
+        - name: taskId
+          in: query
+          required: false
+          schema: {type: string, format: uuid}
+        - name: actorId
+          in: query
+          required: false
+          description: 操作者の ID。
+          schema: {type: string, format: uuid}
+        - name: operation
+          in: query
+          required: false
+          schema: {type: string, enum: [create, update, delete, import]}
+        - name: from
+          in: query
+          required: false
+          description: 日本時間の日付（両端を含む）。
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: false
+          description: 日本時間の日付（両端を含む）。`from` より前は 400（`DATE_ORDER`）。
+          schema: {type: string, format: date}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: 変更履歴。, content: {application/json: {schema: {$ref: '#/components/schemas/HistoryResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /views/kanban:
+    get:
+      operationId: viewsKanban
+      tags: [Views]
+      summary: '#41 かんばん用データ'
+      description: '権限: 全（メンバー）。DES-058。`statusId`・`sort`・`limit`・`offset` は受け付けない（400 `UNKNOWN_FIELD`）。'
+      x-api-number: 41
+      parameters:
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/IncludeArchived'}
+        - {$ref: '#/components/parameters/PlannedAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/ActualAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/Mine'}
+        - {$ref: '#/components/parameters/Due'}
+        - {$ref: '#/components/parameters/PlannedEndFrom'}
+        - {$ref: '#/components/parameters/PlannedEndTo'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: 状態ごとの列とカード。, content: {application/json: {schema: {$ref: '#/components/schemas/KanbanResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /views/gantt:
+    get:
+      operationId: viewsGantt
+      tags: [Views]
+      summary: '#42 ガント用データ'
+      description: '権限: 全（メンバー）。DES-058。共通の絞り込みと `statusId`。`sort`・`limit`・`offset` は受け付けない（400 `UNKNOWN_FIELD`）。'
+      x-api-number: 42
+      parameters:
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/IncludeArchived'}
+        - {$ref: '#/components/parameters/PlannedAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/ActualAssigneeIdQuery'}
+        - {$ref: '#/components/parameters/Mine'}
+        - {$ref: '#/components/parameters/Due'}
+        - {$ref: '#/components/parameters/PlannedEndFrom'}
+        - {$ref: '#/components/parameters/PlannedEndTo'}
+        - {$ref: '#/components/parameters/StatusIdQuery'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: ガントの項目と工程。, content: {application/json: {schema: {$ref: '#/components/schemas/GanttResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /views/dashboard:
+    get:
+      operationId: viewsDashboard
+      tags: [Views]
+      summary: '#43 ダッシュボード用データ'
+      description: '権限: 全（メンバー）。DES-058。受け付けるクエリは `projectId`（繰り返し可）と `mine` だけ（ほかは 400）。管理者の応答だけ `securityEvents` を含む。'
+      x-api-number: 43
+      parameters:
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/Mine'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: 期限切れ・期限間近・プロジェクト別の集計。, content: {application/json: {schema: {$ref: '#/components/schemas/DashboardResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /settings:
+    get:
+      operationId: settingsGet
+      tags: [Settings]
+      summary: '#44 状態・区分・期限間近日数'
+      description: '権限: 全。DES-059。`taskCount`・`projectCount` は A のみ。'
+      x-api-number: 44
+      parameters: [{$ref: '#/components/parameters/BackgroundRefresh'}]
+      responses:
+        '200': {description: 設定。, content: {application/json: {schema: {$ref: '#/components/schemas/SettingsResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/statuses:
+    post:
+      operationId: settingsStatusesCreate
+      tags: [Settings]
+      summary: '#45 状態の追加'
+      description: '権限: A。DES-059。すでに10個なら 409 `STATUS_COUNT_OUT_OF_RANGE`。'
+      x-api-number: 45
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateStatusRequest'}}}}
+      responses:
+        '201': {description: 追加した状態（末尾）。, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    put:
+      operationId: settingsStatusesReplace
+      tags: [Settings]
+      summary: '#65 状態の一括保存'
+      description: |
+        権限: A。DES-059。有効な状態の望む姿の全件を表示順に送る（1トランザクションで全部か0件）。送らなかった既存の行は論理削除。
+        既存の行は `id`・`version`・`name`・`isDone`、新しい行は `id`・`version` なし。`isDone` は必須。
+        使用中の状態の削除は 409 `STATUS_IN_USE`（`inUse[]`）。`baseCursor` より後に他の人が変更していれば 409。
+      x-api-number: 65
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BulkStatusesRequest'}}}}
+      responses:
+        '200': {description: 反映後の全件と設定の変更番号。, content: {application/json: {schema: {$ref: '#/components/schemas/BulkStatusesResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/statuses/order:
+    put:
+      operationId: settingsStatusesReorder
+      tags: [Settings]
+      summary: '#47 状態の並べ替え'
+      description: '権限: A。DES-059。有効な全状態を新しい順に、各行の版つきで送る。'
+      x-api-number: 47
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReorderRequest'}}}}
+      responses:
+        '200': {description: 並べ替え後の全状態。, content: {application/json: {schema: {$ref: '#/components/schemas/StatusListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/statuses/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    patch:
+      operationId: settingsStatusesUpdate
+      tags: [Settings]
+      summary: '#46 状態の名称・完了扱いの変更'
+      description: '権限: A。DES-059。最後の完了扱いを外すと 409 `STATUS_DONE_REQUIRED`。'
+      x-api-number: 46
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateStatusRequest'}}}}
+      responses:
+        '200': {description: 変更後の状態。, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      operationId: settingsStatusesDelete
+      tags: [Settings]
+      summary: '#48 状態の削除'
+      description: '権限: A。DES-059。論理削除。409 `STATUS_IN_USE`・`STATUS_COUNT_OUT_OF_RANGE`・`STATUS_DONE_REQUIRED`・`VERSION_CONFLICT`（検査の順は版番号が先）。'
+      x-api-number: 48
+      security: [{sessionCookie: [], csrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/VersionQuery'}]
+      responses:
+        '204': {description: 削除した。}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/categories:
+    post:
+      operationId: settingsCategoriesCreate
+      tags: [Settings]
+      summary: '#49 区分の追加'
+      description: '権限: A。DES-059。区分の数に上限はない。'
+      x-api-number: 49
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateCategoryRequest'}}}}
+      responses:
+        '201': {description: 追加した区分。, content: {application/json: {schema: {$ref: '#/components/schemas/Category'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    put:
+      operationId: settingsCategoriesReplace
+      tags: [Settings]
+      summary: '#66 区分の一括保存'
+      description: '権限: A。DES-059。形は #65 と同じ（`isDone` はない）。使用中の区分の削除は 409 `CATEGORY_IN_USE`（`inUse[]`）。'
+      x-api-number: 66
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BulkCategoriesRequest'}}}}
+      responses:
+        '200': {description: 反映後の全件と設定の変更番号。, content: {application/json: {schema: {$ref: '#/components/schemas/BulkCategoriesResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/categories/order:
+    put:
+      operationId: settingsCategoriesReorder
+      tags: [Settings]
+      summary: '#51 区分の並べ替え'
+      description: '権限: A。DES-059。'
+      x-api-number: 51
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReorderRequest'}}}}
+      responses:
+        '200': {description: 並べ替え後の全区分。, content: {application/json: {schema: {$ref: '#/components/schemas/CategoryListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/categories/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    patch:
+      operationId: settingsCategoriesUpdate
+      tags: [Settings]
+      summary: '#50 区分の名称変更'
+      description: '権限: A。DES-059。'
+      x-api-number: 50
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateCategoryRequest'}}}}
+      responses:
+        '200': {description: 変更後の区分。, content: {application/json: {schema: {$ref: '#/components/schemas/Category'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      operationId: settingsCategoriesDelete
+      tags: [Settings]
+      summary: '#52 区分の削除'
+      description: '権限: A。DES-059。プロジェクトが使っている（アーカイブ中を含む）と 409 `CATEGORY_IN_USE`。'
+      x-api-number: 52
+      security: [{sessionCookie: [], csrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/VersionQuery'}]
+      responses:
+        '204': {description: 削除した。}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /settings/due-soon-days:
+    patch:
+      operationId: settingsDueSoonDaysUpdate
+      tags: [Settings]
+      summary: '#53 期限間近日数の変更'
+      description: '権限: A。DES-059。0〜14 の整数だけ（範囲外は 400 `OUT_OF_RANGE`）。'
+      x-api-number: 53
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateDueSoonDaysRequest'}}}}
+      responses:
+        '200': {description: 変更後の値。, content: {application/json: {schema: {$ref: '#/components/schemas/DueSoonDays'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /notices:
+    get:
+      operationId: noticesList
+      tags: [Notices]
+      summary: '#54 お知らせの一覧（管理）'
+      description: '権限: A。DES-059。登録の新しい順。終了したもの・表示前のものを含む全件。'
+      x-api-number: 54
+      parameters:
+        - {$ref: '#/components/parameters/LimitPage50'}
+        - {$ref: '#/components/parameters/Offset'}
+      responses:
+        '200': {description: お知らせの一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/NoticeListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    post:
+      operationId: noticesCreate
+      tags: [Notices]
+      summary: '#55 お知らせの登録'
+      description: '権限: A。DES-059。警告（`MAINTENANCE_SHORT_NOTICE`・`MAINTENANCE_OUTSIDE_WINDOW`）があっても保存はする。'
+      x-api-number: 55
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateNoticeRequest'}}}}
+      responses:
+        '201': {description: 登録したお知らせと警告。, content: {application/json: {schema: {$ref: '#/components/schemas/NoticeWithWarnings'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /notices/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    patch:
+      operationId: noticesUpdate
+      tags: [Notices]
+      summary: '#56 お知らせの編集・終了'
+      description: '権限: A。DES-059。表示を終わらせる・予約を取り消すときは `endNow: true`（日時の項目とは併用できない）。削除の操作はない。警告は停止予定を変えた要求のときだけ返す。'
+      x-api-number: 56
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateNoticeRequest'}}}}
+      responses:
+        '200': {description: 変更後のお知らせと警告。, content: {application/json: {schema: {$ref: '#/components/schemas/NoticeWithWarnings'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /sync:
+    get:
+      operationId: syncGet
+      tags: [Sync]
+      summary: '#57 変更確認（差分取得）'
+      description: '権限: 全（メンバー）。DES-061。操作に数えない（無操作の期限を延ばさない）。`since` は前回の応答の `cursor`。'
+      x-api-number: 57
+      parameters:
+        - name: since
+          in: query
+          required: true
+          description: 変更番号（0 以上の整数、15桁まで）。
+          schema: {type: string, pattern: '^\d{1,15}$'}
+        - {$ref: '#/components/parameters/ProjectIdQuery'}
+        - {$ref: '#/components/parameters/BackgroundRefresh'}
+      responses:
+        '200': {description: 変更の一覧。, content: {application/json: {schema: {$ref: '#/components/schemas/SyncResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /csv-imports:
+    post:
+      operationId: csvImportsCreate
+      tags: [CSV]
+      summary: '#59 CSV のアップロードと検査'
+      description: |
+        権限: A。DES-063。`multipart/form-data` のフィールド `file`（1つだけ）に CSV（UTF-8 または Shift_JIS、5MB まで）を送る。
+        超えると 413 `FILE_TOO_LARGE`。`multipart` でなければ 415。同じ利用者は同時1本（2本目は 429）。
+        検査エラーは 400 `CSV_VALIDATION_FAILED`（`errors[]` が行ごと、最大5,000件。`errorCount`・`errorsTruncated` を添える）。
+        一時データは24時間で期限切れ。
+      x-api-number: 59
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/CsvUploadRequest'}
+            encoding: {file: {contentType: 'text/csv, application/vnd.ms-excel, application/octet-stream'}}
+      responses:
+        '201': {description: 検査に通った。確認画面の内容。, content: {application/json: {schema: {$ref: '#/components/schemas/ImportSummary'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /csv-imports/{id}:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    get:
+      operationId: csvImportsGet
+      tags: [CSV]
+      summary: '#60 検査結果・確認内容の取得'
+      description: '権限: A（アップロードした本人）。DES-063。確定済みは `status: committed` と `result` を返す。期限切れ・破棄済みは 409 `IMPORT_EXPIRED`。'
+      x-api-number: 60
+      responses:
+        '200': {description: 確認内容。, content: {application/json: {schema: {$ref: '#/components/schemas/ImportSummary'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+    delete:
+      operationId: csvImportsDiscard
+      tags: [CSV]
+      summary: '#63 取り込みの破棄'
+      description: '権限: A（本人）。DES-063。確定済みは 409 `IMPORT_ALREADY_COMMITTED`。版のパラメーターはない。'
+      x-api-number: 63
+      security: [{sessionCookie: [], csrfToken: []}]
+      responses:
+        '204': {description: 破棄した。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /csv-imports/{id}/assignee-mapping:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    put:
+      operationId: csvImportsAssigneeMapping
+      tags: [CSV]
+      summary: '#61 担当者名の対応付け'
+      description: '権限: A（本人）。DES-063。`mappings` は対応付けの全体の置き換え（送らなかった名前は未指定に戻る）。`userId` が null なら未設定（元の名前をメモに残す）。'
+      x-api-number: 61
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AssigneeMappingRequest'}}}}
+      responses:
+        '200': {description: 更新後の確認内容。, content: {application/json: {schema: {$ref: '#/components/schemas/ImportSummary'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+  /csv-imports/{id}/commit:
+    parameters: [{$ref: '#/components/parameters/IdPath'}]
+    post:
+      operationId: csvImportsCommit
+      tags: [CSV]
+      summary: '#62 取り込みの確定（全件か0件）'
+      description: |
+        権限: A（本人）。DES-063。再認証（#64）が必須（403 `REAUTH_REQUIRED`）。確定の同時実行は全体で1本（409 `IMPORT_IN_PROGRESS`）。
+        担当者名の対応付けが未完は 400 `IMPORT_MAPPING_INCOMPLETE`、メモが上限超過は 400 `IMPORT_MEMO_OVERFLOW`。
+        検査の後で設定が変わったときは 409 `IMPORT_STALE`、確定済みは 409 `IMPORT_ALREADY_COMMITTED`。
+      x-api-number: 62
+      security: [{sessionCookie: [], csrfToken: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitImportRequest'}}}}
+      responses:
+        '200': {description: 確定した結果。, content: {application/json: {schema: {$ref: '#/components/schemas/CommitImportResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        default: {$ref: '#/components/responses/Unexpected'}
+
+  /healthz:
+    servers:
+      - url: http://localhost:3000
+        description: '`/api/v1` の外（バージョンなし）。'
+    get:
+      operationId: healthz
+      tags: [Health]
+      summary: 基盤の正常性確認（66本には数えない）
+      description: '認証なし。DB に接続できれば 200 `{"status":"ok"}`、できなければ 503。ALB のターゲットグループの正常性確認用で、インターネットには出さない。'
+      security: []
+      responses:
+        '200': {description: 正常。, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+        '503': {description: DB に接続できない。, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-sid
+      description: |
+        セッションの Cookie（HttpOnly・Secure・SameSite=Lax・Path=/）。`POST /auth/login` の応答で発行される。
+        診断ツールは、ログイン後の Cookie をセッションとして使う。
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: |
+        `POST`・`PUT`・`PATCH`・`DELETE` に必要。ログイン・`GET /auth/session` の応答の `csrfToken` を送る。
+        ほかに `Origin`（なければ `Sec-Fetch-Site`）が同一オリジンであること。
+
+  headers:
+    SetCookieSession:
+      description: 'セッションの Cookie（`__Host-sid=<値>; HttpOnly; Secure; SameSite=Lax; Path=/`）。'
+      schema: {type: string}
+    SetCookieClear:
+      description: セッションの Cookie を消す。
+      schema: {type: string}
+    RetryAfter:
+      description: 再試行までの秒数。
+      schema: {type: integer, minimum: 0}
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      description: UUID。形式が UUID でなければ 404。
+      schema: {type: string, format: uuid}
+    UserIdPath:
+      name: userId
+      in: path
+      required: true
+      description: 利用者の UUID。
+      schema: {type: string, format: uuid}
+    VersionQuery:
+      name: version
+      in: query
+      required: true
+      description: 版番号（楽観ロック）。欠落・形式の誤りは 400 `VALIDATION_FAILED`。
+      schema: {type: integer, minimum: 1}
+    BackgroundRefresh:
+      name: X-Background-Refresh
+      in: header
+      required: false
+      description: 画面の自動の取り直しの印。`1` のとき、操作に数えない（無操作の期限を延ばさない）。GET だけで有効。
+      schema: {type: string, enum: ['1']}
+    LimitTasks:
+      name: limit
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 1000, default: 100}
+    LimitPage50:
+      name: limit
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: {type: integer, minimum: 0, maximum: 1000000, default: 0}
+    IncludeArchived:
+      name: includeArchived
+      in: query
+      required: false
+      description: アーカイブ中のプロジェクトを含める（`true`／`false`。既定 false）。
+      schema: {type: boolean, default: false}
+    ProjectIdQuery:
+      name: projectId
+      in: query
+      required: false
+      description: プロジェクトの ID（繰り返し可。最大50）。メンバーでない ID は 404。
+      style: form
+      explode: true
+      schema: {type: array, maxItems: 50, items: {type: string, format: uuid}}
+    PlannedAssigneeIdQuery:
+      name: plannedAssigneeId
+      in: query
+      required: false
+      description: 予定担当者の利用者 ID（繰り返し可。最大50）。`none`＝未設定。
+      style: form
+      explode: true
+      schema: {type: array, maxItems: 50, items: {type: string, description: '利用者の UUID または none', pattern: '^(none|[0-9a-fA-F-]{36})$'}}
+    ActualAssigneeIdQuery:
+      name: actualAssigneeId
+      in: query
+      required: false
+      description: 実担当者の利用者 ID（繰り返し可。最大50）。`none`＝未設定。
+      style: form
+      explode: true
+      schema: {type: array, maxItems: 50, items: {type: string, description: '利用者の UUID または none', pattern: '^(none|[0-9a-fA-F-]{36})$'}}
+    Mine:
+      name: mine
+      in: query
+      required: false
+      description: 自分が担当のものだけ（`true`／`false`。既定 false）。
+      schema: {type: boolean, default: false}
+    Due:
+      name: due
+      in: query
+      required: false
+      description: 期限の絞り込み。
+      schema: {type: string, enum: [overdue, soon]}
+    PlannedEndFrom:
+      name: plannedEndFrom
+      in: query
+      required: false
+      schema: {type: string, format: date}
+    PlannedEndTo:
+      name: plannedEndTo
+      in: query
+      required: false
+      schema: {type: string, format: date}
+    StatusIdQuery:
+      name: statusId
+      in: query
+      required: false
+      description: 状態の ID（繰り返し可。最大10）。
+      style: form
+      explode: true
+      schema: {type: array, maxItems: 10, items: {type: string, format: uuid}}
+    Sort:
+      name: sort
+      in: query
+      required: false
+      description: '`<項目>:<asc|desc>`（1つだけ）。既定は `no:asc`。'
+      schema:
+        type: string
+        pattern: '^(no|projectCategory|projectName|process|name|status|plannedStartDate|plannedEndDate|plannedHours|plannedAssignee|actualAssignee|actualStartAt|actualEndAt|actualHours|hoursVariance|progress|updatedAt):(asc|desc)$'
+
+  responses:
+    SessionIssued:
+      description: セッション。Cookie `__Host-sid` を（再）発行する。
+      headers: {Set-Cookie: {$ref: '#/components/headers/SetCookieSession'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}
+    BadRequest:
+      description: 400。`VALIDATION_FAILED`（`errors[]` に項目ごと）・`MALFORMED_REQUEST`・`CSV_VALIDATION_FAILED`（行ごと）・`IMPORT_MAPPING_INCOMPLETE`・`IMPORT_MEMO_OVERFLOW`・`CURRENT_PASSWORD_INCORRECT`。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    Unauthorized:
+      description: 401。`UNAUTHENTICATED`・`LOGIN_FAILED`・`ACCOUNT_LOCKED`・`INITIAL_PASSWORD_EXPIRED`・`MFA_CODE_INVALID`・`MFA_ENROLLMENT_CODE_INVALID`・`MFA_ENROLLMENT_CODE_EXPIRED`。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    Forbidden:
+      description: 403。`FORBIDDEN`・`CSRF_TOKEN_INVALID`・`PASSWORD_CHANGE_REQUIRED`・`MFA_VERIFICATION_REQUIRED`・`MFA_ENROLLMENT_REQUIRED`・`REAUTH_REQUIRED`・`SELF_OPERATION_NOT_ALLOWED`。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    NotFound:
+      description: 404 `NOT_FOUND`。対象がない、または参照できない（メンバーでないプロジェクトの資源。UUID でない ID も同じ）。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    Conflict:
+      description: 409。`VERSION_CONFLICT`（`conflict` を含む）・`DUPLICATE_VALUE`・`PROJECT_ARCHIVED` ほか業務規則のコード（`code` を参照）。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    PayloadTooLarge:
+      description: 413。`FILE_TOO_LARGE`（CSV が 5MB 超）・`PAYLOAD_TOO_LARGE`（JSON 本文が 1MB 超）。
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    TooManyRequests:
+      description: 429 `RATE_LIMITED`。試行回数の制限。
+      headers: {Retry-After: {$ref: '#/components/headers/RetryAfter'}}
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+    Unexpected:
+      description: その他のエラー。415 `UNSUPPORTED_MEDIA_TYPE`、500 `INTERNAL_ERROR`、503 `MAINTENANCE`（保守中）・`SERVICE_BUSY`（混み合い。`Retry-After`）。
+      headers: {Retry-After: {$ref: '#/components/headers/RetryAfter'}}
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+
+  schemas:
+    # ---- 共通 ----
+    Health:
+      type: object
+      required: [status]
+      properties: {status: {type: string, enum: [ok, unavailable]}}
+    ErrorCode:
+      type: string
+      description: エラーの機械判定用コード（詳細設計_API.md 2.6。追加は互換のある変更）。
+      enum:
+        - VALIDATION_FAILED
+        - MALFORMED_REQUEST
+        - CSV_VALIDATION_FAILED
+        - IMPORT_MAPPING_INCOMPLETE
+        - IMPORT_MEMO_OVERFLOW
+        - CURRENT_PASSWORD_INCORRECT
+        - UNAUTHENTICATED
+        - LOGIN_FAILED
+        - ACCOUNT_LOCKED
+        - INITIAL_PASSWORD_EXPIRED
+        - MFA_CODE_INVALID
+        - MFA_ENROLLMENT_CODE_INVALID
+        - MFA_ENROLLMENT_CODE_EXPIRED
+        - FORBIDDEN
+        - PASSWORD_CHANGE_REQUIRED
+        - MFA_VERIFICATION_REQUIRED
+        - MFA_ENROLLMENT_REQUIRED
+        - CSRF_TOKEN_INVALID
+        - REAUTH_REQUIRED
+        - SELF_OPERATION_NOT_ALLOWED
+        - NOT_FOUND
+        - VERSION_CONFLICT
+        - PROJECT_ARCHIVED
+        - STATUS_IN_USE
+        - STATUS_COUNT_OUT_OF_RANGE
+        - STATUS_DONE_REQUIRED
+        - CATEGORY_IN_USE
+        - PROCESS_HAS_TASKS
+        - DUPLICATE_VALUE
+        - POSITION_STALE
+        - USER_ACTIVE
+        - USER_ANONYMIZED
+        - MFA_ALREADY_ENROLLED
+        - MFA_ENROLLMENT_NOT_STARTED
+        - IMPORT_EXPIRED
+        - IMPORT_ALREADY_COMMITTED
+        - IMPORT_IN_PROGRESS
+        - IMPORT_STALE
+        - FILE_TOO_LARGE
+        - PAYLOAD_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+        - MAINTENANCE
+        - SERVICE_BUSY
+    FieldErrorCode:
+      type: string
+      description: 400 `VALIDATION_FAILED` の `errors[].code`。
+      enum:
+        - REQUIRED
+        - INVALID_TYPE
+        - INVALID_FORMAT
+        - TOO_LONG
+        - TOO_SHORT
+        - OUT_OF_RANGE
+        - DECIMAL_SCALE
+        - DATE_ORDER
+        - DATETIME_ORDER
+        - INVALID_REFERENCE
+        - NOT_A_MEMBER
+        - USER_INACTIVE
+        - UNKNOWN_FIELD
+        - DUPLICATE
+        - ORDER_MISMATCH
+        - PASSWORD_TOO_SHORT
+        - PASSWORD_TOO_LONG
+        - PASSWORD_NEEDS_LETTER_AND_DIGIT
+        - PASSWORD_SAME_AS_LOGIN_ID
+        - PASSWORD_SAME_AS_CURRENT
+        - PASSWORD_TOO_COMMON
+        - PASSWORD_BREACHED
+    FieldError:
+      type: object
+      description: 項目ごとの入力の誤り。`field` は `plannedEndDate`・`items[0].version` の形。
+      required: [field, code, message]
+      properties:
+        field: {type: string}
+        code: {$ref: '#/components/schemas/FieldErrorCode'}
+        message: {type: string}
+    CsvRowError:
+      type: object
+      description: CSV の行ごとの誤り（コードは詳細設計_API.md 5.4）。ファイル全体の誤りは `row`・`no`・`field`・`value` が null。
+      required: [row, no, field, value, code, message]
+      properties:
+        row: {type: [integer, 'null']}
+        no: {type: [string, 'null']}
+        field: {type: [string, 'null']}
+        value: {type: [string, 'null'], description: セルの元の値（先頭100文字）。}
+        code: {type: string}
+        message: {type: string}
+        hint: {type: string, description: 直し方の文（任意）。}
+    InUseItem:
+      type: object
+      description: 一括保存（#65・#66）で、使用中のため削除できない行。
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        taskCount: {type: integer}
+        projectCount: {type: integer}
+    ConflictBody:
+      type: object
+      description: 409 `VERSION_CONFLICT` の `conflict`。
+      properties:
+        resource: {type: string, description: 'task・project・process・status・category・notice・user・csv_import など。'}
+        id: {type: string}
+        deleted: {type: boolean}
+        currentVersion: {type: [integer, 'null']}
+        lastUpdatedBy: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        lastUpdatedAt: {type: [string, 'null'], format: date-time}
+        current: {description: 現在の内容（参照できる場合だけ。削除済みは null）。}
+    Problem:
+      type: object
+      description: RFC 9457 の Problem Details ＋ `code`・`requestId`。未知のメンバーを含みうる。
+      required: [type, title, status, code, requestId]
+      additionalProperties: true
+      properties:
+        type: {type: string, description: '`/problems/<code を小文字ハイフン区切りにしたもの>`。'}
+        title: {type: string, description: 利用者に見せられる日本語の題。}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        requestId: {type: string, description: '`X-Request-Id` と同じ値。'}
+        errors:
+          type: array
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/FieldError'}
+              - {$ref: '#/components/schemas/CsvRowError'}
+        conflict: {$ref: '#/components/schemas/ConflictBody'}
+        retryAfterSeconds: {type: integer, description: ACCOUNT_LOCKED のとき。}
+        errorCount: {type: integer, description: CSV の誤りの総数（#59）。}
+        errorsTruncated: {type: boolean, description: CSV の `errors` が先頭の一部だけか（#59）。}
+        taskCount: {type: integer, description: 'STATUS_IN_USE・PROCESS_HAS_TASKS のとき。'}
+        projectCount: {type: integer, description: CATEGORY_IN_USE のとき。}
+        inUse: {type: array, items: {$ref: '#/components/schemas/InUseItem'}}
+    UserRef:
+      type: object
+      required: [id, displayName]
+      properties:
+        id: {type: string, format: uuid}
+        displayName: {type: string, description: 匿名化後は「匿名化済み-0001」の形。}
+    CategoryRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+    StatusRef:
+      type: object
+      required: [id, name, isDone]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        isDone: {type: boolean}
+    UserSummary:
+      type: object
+      required: [id, displayName, isActive]
+      properties:
+        id: {type: string, format: uuid}
+        displayName: {type: string}
+        isActive: {type: boolean}
+    Version:
+      type: integer
+      minimum: 1
+      description: 版番号（楽観ロック）。
+    Hours:
+      type: string
+      pattern: '^\d{1,3}(\.\d{1,2})?$'
+      description: 工数。小数2桁までの10進文字列（0〜999.99）。JSON の数値は不可。
+      example: '8.00'
+
+    # ---- 認証・ユーザー ----
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [loginId, password]
+      properties:
+        loginId: {type: string, minLength: 1, maxLength: 1024, example: sample.user}
+        password: {type: string, format: password, minLength: 1, maxLength: 1024}
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {type: string, format: password, minLength: 1, maxLength: 1024}
+        newPassword: {type: string, format: password, minLength: 1, maxLength: 1024, description: '12〜128文字、英字と数字を含む（規則違反は `PASSWORD_*`）。'}
+    TotpCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: {type: string, pattern: '^\d{6}$', description: TOTP の6桁。}
+    EnrollRequest:
+      type: object
+      additionalProperties: false
+      required: [enrollmentCode]
+      properties:
+        enrollmentCode: {type: string, minLength: 1, maxLength: 64, description: 登録コード（前後の空白・ハイフンは無視）。}
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [loginId, displayName, role, initialPassword]
+      properties:
+        loginId: {type: string, pattern: '^[a-z0-9][a-z0-9._@-]{2,63}$', description: 前後の空白を除き小文字にして検査する。}
+        displayName: {type: string, minLength: 1, maxLength: 50}
+        role: {$ref: '#/components/schemas/UserRole'}
+        initialPassword: {type: string, format: password, minLength: 1, maxLength: 1024}
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        displayName: {type: string, minLength: 1, maxLength: 50}
+        role: {$ref: '#/components/schemas/UserRole'}
+    VersionRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+    PasswordResetRequest:
+      type: object
+      additionalProperties: false
+      required: [version, initialPassword]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        initialPassword: {type: string, format: password, minLength: 1, maxLength: 1024}
+    UserRole:
+      type: string
+      enum: [admin, member, viewer]
+    SessionState:
+      type: string
+      enum: [ok, mfa_verification_required, password_change_required, mfa_enrollment_required]
+    Session:
+      type: object
+      required: [user, state, csrfToken, idleTimeoutSeconds, idleExpiresAt, absoluteExpiresAt, cursor]
+      properties:
+        user:
+          type: object
+          required: [id, loginId, displayName, role]
+          properties:
+            id: {type: string, format: uuid}
+            loginId: {type: string}
+            displayName: {type: string}
+            role: {$ref: '#/components/schemas/UserRole'}
+        state: {$ref: '#/components/schemas/SessionState'}
+        csrfToken: {type: string, description: 変更系の要求の `X-CSRF-Token` に送る。}
+        idleTimeoutSeconds: {type: integer, const: 3600}
+        idleExpiresAt: {type: string, format: date-time}
+        absoluteExpiresAt: {type: string, format: date-time}
+        cursor: {type: integer, description: 変更番号（`GET /sync` の `since` の初期値）。}
+    User:
+      type: object
+      required: [id, loginId, displayName, role, isActive, mustChangePassword, initialPasswordExpiresAt, mfaEnrolled, mfaEnrollCodeExpiresAt, anonymizedAt, createdAt, updatedAt, version]
+      properties:
+        id: {type: string, format: uuid}
+        loginId: {type: string}
+        displayName: {type: string}
+        role: {$ref: '#/components/schemas/UserRole'}
+        isActive: {type: boolean}
+        mustChangePassword: {type: boolean}
+        initialPasswordExpiresAt: {type: [string, 'null'], format: date-time}
+        mfaEnrolled: {type: boolean}
+        mfaEnrollCodeExpiresAt: {type: [string, 'null'], format: date-time}
+        anonymizedAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {$ref: '#/components/schemas/Version'}
+    UserWithEnrollmentCode:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          properties:
+            enrollmentCode: {type: string, description: 第二要素の登録コード（24時間で失効）。管理者のときだけ、1度だけ返る。}
+    UserListResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/User'}}
+    DirectoryResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/UserSummary'}}
+    MfaEnrollment:
+      type: object
+      required: [otpauthUri, secret, issuer, accountName]
+      properties:
+        otpauthUri: {type: string}
+        secret: {type: string, description: TOTP の秘密（Base32）。}
+        issuer: {type: string}
+        accountName: {type: string}
+    ReauthResponse:
+      type: object
+      required: [reauthExpiresAt]
+      properties:
+        reauthExpiresAt: {type: string, format: date-time}
+
+    # ---- プロジェクト・工程 ----
+    CreateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [name, categoryId]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        categoryId: {type: string, format: uuid}
+        description: {type: [string, 'null'], maxLength: 2000}
+        startDate: {type: [string, 'null'], format: date}
+        endDate: {type: [string, 'null'], format: date, description: 開始日以後（`DATE_ORDER`）。}
+    UpdateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 100}
+        categoryId: {type: string, format: uuid}
+        description: {type: [string, 'null'], maxLength: 2000}
+        startDate: {type: [string, 'null'], format: date}
+        endDate: {type: [string, 'null'], format: date}
+    AddMemberRequest:
+      type: object
+      additionalProperties: false
+      required: [userId]
+      properties:
+        userId: {type: string, format: uuid}
+    CreateProcessRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+    UpdateProcessRequest:
+      type: object
+      additionalProperties: false
+      required: [version, name]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 100}
+    ReorderRequest:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          description: 現在の有効な全件を新しい順に、各行の版つきで。
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, version]
+            properties:
+              id: {type: string, format: uuid}
+              version: {$ref: '#/components/schemas/Version'}
+    Project:
+      type: object
+      required: [id, name, category, description, startDate, endDate, isArchived, archivedAt, createdAt, updatedAt, lastUpdatedBy, version]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        category: {$ref: '#/components/schemas/CategoryRef'}
+        description: {type: [string, 'null']}
+        startDate: {type: [string, 'null'], format: date}
+        endDate: {type: [string, 'null'], format: date}
+        isArchived: {type: boolean}
+        archivedAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        lastUpdatedBy: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        version: {$ref: '#/components/schemas/Version'}
+    ProjectListItem:
+      allOf:
+        - $ref: '#/components/schemas/Project'
+        - type: object
+          required: [memberCount, taskCount, progressPercent]
+          properties:
+            memberCount: {type: integer}
+            taskCount: {type: integer, description: 削除済みを除く。}
+            progressPercent: {type: [integer, 'null'], description: タスクがなければ null。}
+    ProjectListResponse:
+      type: object
+      required: [items, cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProjectListItem'}}
+        cursor: {type: integer}
+    ProjectMember:
+      type: object
+      required: [user, addedAt]
+      properties:
+        user: {$ref: '#/components/schemas/UserSummary'}
+        role: {$ref: '#/components/schemas/UserRole'}
+        addedAt: {type: string, format: date-time}
+    ProjectMemberListResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProjectMember'}}
+    AddMemberResponse:
+      type: object
+      required: [user, addedAt]
+      properties:
+        user: {$ref: '#/components/schemas/UserSummary'}
+        addedAt: {type: string, format: date-time}
+    Process:
+      type: object
+      required: [id, projectId, name, sortOrder, version, updatedAt, lastUpdatedBy]
+      properties:
+        id: {type: string, format: uuid}
+        projectId: {type: string, format: uuid}
+        name: {type: string}
+        sortOrder: {type: integer}
+        version: {$ref: '#/components/schemas/Version'}
+        updatedAt: {type: string, format: date-time}
+        lastUpdatedBy: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+    ProcessListItem:
+      allOf:
+        - $ref: '#/components/schemas/Process'
+        - type: object
+          required: [taskCount]
+          properties:
+            taskCount: {type: integer, description: 削除されていない所属タスクの件数。}
+    ProcessListResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProcessListItem'}}
+    ProcessReorderResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Process'}}
+
+    # ---- タスク・ビュー ----
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [projectId, name]
+      properties:
+        projectId: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100}
+        statusId: {type: string, format: uuid, description: 省略すると先頭の状態。}
+        processId: {type: [string, 'null'], format: uuid}
+        plannedStartDate: {type: [string, 'null'], format: date}
+        plannedEndDate: {type: [string, 'null'], format: date}
+        plannedHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        actualHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        plannedAssigneeId: {type: [string, 'null'], format: uuid}
+        actualAssigneeId: {type: [string, 'null'], format: uuid}
+        actualStartAt: {type: [string, 'null'], format: date-time, description: 分未満は不可。}
+        actualEndAt: {type: [string, 'null'], format: date-time, description: 分未満は不可。実績開始以後（`DATETIME_ORDER`）。}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        memo: {type: [string, 'null'], maxLength: 2000}
+    UpdateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      description: 変える項目だけを送る（省略＝変更なし、null＝未入力にする）。`projectId` は指定できない。
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 100}
+        statusId: {type: string, format: uuid}
+        processId: {type: [string, 'null'], format: uuid}
+        plannedStartDate: {type: [string, 'null'], format: date}
+        plannedEndDate: {type: [string, 'null'], format: date}
+        plannedHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        actualHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        plannedAssigneeId: {type: [string, 'null'], format: uuid}
+        actualAssigneeId: {type: [string, 'null'], format: uuid}
+        actualStartAt: {type: [string, 'null'], format: date-time}
+        actualEndAt: {type: [string, 'null'], format: date-time}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        memo: {type: [string, 'null'], maxLength: 2000}
+    MoveTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [version, statusId]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        statusId: {type: string, format: uuid, description: 移動先の状態。}
+        beforeTaskId: {type: string, format: uuid, description: 直後のカード（その上に入る）。}
+        afterTaskId: {type: string, format: uuid, description: 直前のカード（その下に入る）。}
+    TaskCore:
+      type: object
+      required: [id, project, process, name, status, plannedStartDate, plannedEndDate, plannedHours, actualHours, hoursVariance, plannedAssignee, actualAssignee, actualStartAt, actualEndAt, progress, lastUpdatedBy, updatedAt, version]
+      properties:
+        id: {type: string, format: uuid}
+        project:
+          type: object
+          required: [id, name, isArchived, category]
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+            isArchived: {type: boolean}
+            category: {$ref: '#/components/schemas/CategoryRef'}
+        process:
+          oneOf:
+            - type: object
+              required: [id, name]
+              properties:
+                id: {type: string, format: uuid}
+                name: {type: string}
+            - type: 'null'
+        name: {type: string}
+        status: {$ref: '#/components/schemas/StatusRef'}
+        plannedStartDate: {type: [string, 'null'], format: date}
+        plannedEndDate: {type: [string, 'null'], format: date}
+        plannedHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        actualHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        hoursVariance: {type: [string, 'null'], description: '予実差異（実工数 − 予定工数。小数2桁。例 "-4.50"）。どちらかが null なら null。'}
+        plannedAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        actualAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        actualStartAt: {type: [string, 'null'], format: date-time}
+        actualEndAt: {type: [string, 'null'], format: date-time}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        lastUpdatedBy: {$ref: '#/components/schemas/UserRef'}
+        updatedAt: {type: string, format: date-time}
+        version: {$ref: '#/components/schemas/Version'}
+    TaskListItem:
+      allOf:
+        - $ref: '#/components/schemas/TaskCore'
+        - type: object
+          required: [no]
+          properties:
+            no: {type: integer, description: 並べ替え後の結果の1からの連番。}
+    Task:
+      allOf:
+        - $ref: '#/components/schemas/TaskCore'
+        - type: object
+          required: [memo, createdBy, createdAt]
+          properties:
+            memo: {type: [string, 'null']}
+            createdBy: {$ref: '#/components/schemas/UserRef'}
+            createdAt: {type: string, format: date-time}
+    TaskListResponse:
+      type: object
+      required: [items, total, limit, offset, cursor, today, dueSoonDays]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/TaskListItem'}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+        cursor: {type: integer}
+        today: {type: string, format: date, description: 日本時間の今日。}
+        dueSoonDays: {type: integer}
+    KanbanCard:
+      type: object
+      required: [id, version, project, category, name, plannedEndDate, plannedAssignee, actualAssignee, plannedHours, actualHours, hoursVariance, progress]
+      properties:
+        id: {type: string, format: uuid}
+        version: {$ref: '#/components/schemas/Version'}
+        project:
+          type: object
+          required: [id, name, isArchived]
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+            isArchived: {type: boolean}
+        category: {$ref: '#/components/schemas/CategoryRef'}
+        name: {type: string}
+        plannedEndDate: {type: [string, 'null'], format: date}
+        plannedAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        actualAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+        plannedHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        actualHours: {oneOf: [{$ref: '#/components/schemas/Hours'}, {type: 'null'}]}
+        hoursVariance: {type: [string, 'null']}
+        progress: {type: integer, minimum: 0, maximum: 100}
+    KanbanResponse:
+      type: object
+      required: [cursor, today, dueSoonDays, columns]
+      properties:
+        cursor: {type: integer}
+        today: {type: string, format: date}
+        dueSoonDays: {type: integer}
+        columns:
+          type: array
+          items:
+            type: object
+            required: [status, count, cards]
+            properties:
+              status:
+                allOf:
+                  - $ref: '#/components/schemas/StatusRef'
+                  - type: object
+                    required: [sortOrder]
+                    properties:
+                      sortOrder: {type: integer}
+              count: {type: integer}
+              cards: {type: array, items: {$ref: '#/components/schemas/KanbanCard'}}
+    GanttResponse:
+      type: object
+      required: [cursor, today, dueSoonDays, processes, items]
+      properties:
+        cursor: {type: integer}
+        today: {type: string, format: date}
+        dueSoonDays: {type: integer}
+        processes:
+          type: array
+          description: タスクのあるプロジェクトの工程だけ。
+          items:
+            type: object
+            required: [id, projectId, name, sortOrder]
+            properties:
+              id: {type: string, format: uuid}
+              projectId: {type: string, format: uuid}
+              name: {type: string}
+              sortOrder: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, version, projectId, projectName, projectIsArchived, order, processId, name, plannedStartDate, plannedEndDate, status, progress, plannedAssignee]
+            properties:
+              id: {type: string, format: uuid}
+              version: {$ref: '#/components/schemas/Version'}
+              projectId: {type: string, format: uuid}
+              projectName: {type: string}
+              projectIsArchived: {type: boolean}
+              order: {type: integer, minimum: 0, description: 応答の中だけの登録順の順位（0始まり）。}
+              processId: {type: [string, 'null'], format: uuid}
+              name: {type: string}
+              plannedStartDate: {type: [string, 'null'], format: date}
+              plannedEndDate: {type: [string, 'null'], format: date}
+              status: {$ref: '#/components/schemas/StatusRef'}
+              progress: {type: integer, minimum: 0, maximum: 100}
+              plannedAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+    DashboardTaskList:
+      type: object
+      required: [count, items]
+      properties:
+        count: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, project, name, plannedEndDate, status, plannedAssignee, actualAssignee]
+            properties:
+              id: {type: string, format: uuid}
+              project:
+                type: object
+                required: [id, name]
+                properties:
+                  id: {type: string, format: uuid}
+                  name: {type: string}
+              name: {type: string}
+              plannedEndDate: {type: [string, 'null'], format: date}
+              status: {$ref: '#/components/schemas/StatusRef'}
+              plannedAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+              actualAssignee: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+    DashboardResponse:
+      type: object
+      required: [cursor, today, dueSoonDays, overdue, dueSoon, projects]
+      properties:
+        cursor: {type: integer}
+        today: {type: string, format: date}
+        dueSoonDays: {type: integer}
+        overdue: {$ref: '#/components/schemas/DashboardTaskList'}
+        dueSoon: {$ref: '#/components/schemas/DashboardTaskList'}
+        projects:
+          type: array
+          items:
+            type: object
+            required: [id, name, category, taskCount, progressPercent, overdueCount, statusCounts]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              category: {$ref: '#/components/schemas/CategoryRef'}
+              taskCount: {type: integer}
+              progressPercent: {type: [integer, 'null']}
+              overdueCount: {type: integer}
+              statusCounts:
+                type: array
+                items:
+                  type: object
+                  required: [statusId, statusName, count]
+                  properties:
+                    statusId: {type: string, format: uuid}
+                    statusName: {type: string}
+                    count: {type: integer}
+        securityEvents:
+          type: array
+          description: 管理者の応答だけ。直近7日のセキュリティのお知らせ。
+          items:
+            type: object
+            required: [kind, targetUser, actor, occurredAt]
+            properties:
+              kind: {type: string, enum: [admin_created, admin_promoted, mfa_enrolled, mfa_reset, admin_password_reset, admin_deactivated, admin_reactivated]}
+              targetUser: {$ref: '#/components/schemas/UserRef'}
+              actor: {oneOf: [{$ref: '#/components/schemas/UserRef'}, {type: 'null'}]}
+              occurredAt: {type: string, format: date-time}
+    HistoryEntry:
+      type: object
+      required: [id, batchId, occurredAt, actor, operation, entity, field, oldValue, newValue, importId, importTaskCount]
+      properties:
+        id: {type: integer}
+        batchId: {type: string}
+        occurredAt: {type: string, format: date-time}
+        actor: {$ref: '#/components/schemas/UserRef'}
+        operation: {type: string, enum: [create, update, delete, import]}
+        entity:
+          type: object
+          required: [type, id, name, isDeleted]
+          properties:
+            type: {type: string, enum: [task, process]}
+            id: {type: string, format: uuid}
+            name: {type: string}
+            isDeleted: {type: boolean}
+        field: {type: [string, 'null']}
+        oldValue: {type: [string, 'null'], description: 管理者が伏せ字にした値は「（管理者が伏せ字にしました）」。}
+        newValue: {type: [string, 'null']}
+        importId: {type: [string, 'null']}
+        importTaskCount: {type: [integer, 'null'], description: '#39 では常に null。'}
+    HistoryResponse:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HistoryEntry'}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    SyncResponse:
+      type: object
+      required: [cursor, reset, today, buildId, sessionIdleExpiresAt, changes]
+      properties:
+        cursor: {type: integer, description: 次の `since` に使う変更番号。}
+        reset: {type: boolean}
+        today: {type: string, format: date}
+        buildId: {type: string, description: サーバーのビルド ID（画面が旧版を検知する）。}
+        sessionIdleExpiresAt: {type: string, format: date-time}
+        changes:
+          type: object
+          required: [tasks, processes, projects, members, global]
+          properties:
+            tasks:
+              type: object
+              required: [changed, deleted, overflow]
+              properties:
+                changed: {type: array, items: {type: string}}
+                deleted: {type: array, items: {type: string}}
+                overflow: {type: boolean}
+            processes:
+              type: object
+              required: [changed, deleted]
+              properties:
+                changed: {type: array, items: {type: string}}
+                deleted: {type: array, items: {type: string}}
+            projects:
+              type: object
+              required: [changed]
+              properties:
+                changed: {type: array, items: {type: string}}
+            members:
+              type: object
+              required: [changedProjectIds, mine]
+              properties:
+                changedProjectIds: {type: array, items: {type: string}}
+                mine: {type: boolean}
+            global:
+              type: array
+              items: {type: string, enum: [statuses, categories, settings, notices, users]}
+
+    # ---- 設定・お知らせ ----
+    Status:
+      type: object
+      required: [id, name, isDone, sortOrder, version]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        isDone: {type: boolean}
+        sortOrder: {type: integer}
+        version: {$ref: '#/components/schemas/Version'}
+        taskCount: {type: integer, description: 管理者だけ。}
+    Category:
+      type: object
+      required: [id, name, sortOrder, version]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        sortOrder: {type: integer}
+        version: {$ref: '#/components/schemas/Version'}
+        projectCount: {type: integer, description: 管理者だけ。}
+    DueSoonDays:
+      type: object
+      required: [value, version]
+      properties:
+        value: {type: integer, minimum: 0, maximum: 14}
+        version: {$ref: '#/components/schemas/Version'}
+    SettingsResponse:
+      type: object
+      required: [cursor, today, statuses, categories, dueSoonDays]
+      properties:
+        cursor: {type: integer}
+        today: {type: string, format: date}
+        statuses: {type: array, items: {$ref: '#/components/schemas/Status'}}
+        categories: {type: array, items: {$ref: '#/components/schemas/Category'}}
+        dueSoonDays: {$ref: '#/components/schemas/DueSoonDays'}
+    StatusListResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Status'}}
+    CategoryListResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Category'}}
+    CreateStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 30}
+        isDone: {type: boolean, default: false}
+    UpdateStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 30}
+        isDone: {type: boolean}
+    CreateCategoryRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 50}
+    UpdateCategoryRequest:
+      type: object
+      additionalProperties: false
+      required: [version, name]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 50}
+    UpdateDueSoonDaysRequest:
+      type: object
+      additionalProperties: false
+      required: [version, value]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        value: {type: integer, minimum: 0, maximum: 14}
+    BulkStatusRow:
+      type: object
+      additionalProperties: false
+      required: [name, isDone]
+      description: 既存の行は `id` と `version` の両方、新しい行は両方なし（片方だけは 400 `REQUIRED`）。
+      properties:
+        id: {type: string, format: uuid}
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 30}
+        isDone: {type: boolean}
+    BulkCategoryRow:
+      type: object
+      additionalProperties: false
+      required: [name]
+      description: 既存の行は `id` と `version` の両方、新しい行は両方なし（片方だけは 400 `REQUIRED`）。
+      properties:
+        id: {type: string, format: uuid}
+        version: {$ref: '#/components/schemas/Version'}
+        name: {type: string, minLength: 1, maxLength: 50}
+    BulkStatusesRequest:
+      type: object
+      additionalProperties: false
+      required: [baseCursor, items]
+      properties:
+        baseCursor: {type: integer, minimum: 0, description: 画面が読み込んだ設定の変更番号（`GET /settings` の `cursor`）。}
+        items: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/BulkStatusRow'}}
+    BulkCategoriesRequest:
+      type: object
+      additionalProperties: false
+      required: [baseCursor, items]
+      properties:
+        baseCursor: {type: integer, minimum: 0}
+        items: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/BulkCategoryRow'}}
+    BulkStatusesResponse:
+      type: object
+      required: [items, cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Status'}}
+        cursor: {type: integer}
+    BulkCategoriesResponse:
+      type: object
+      required: [items, cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Category'}}
+        cursor: {type: integer}
+    Notice:
+      type: object
+      required: [id, body, displayFrom, displayUntil, maintenanceStart, maintenanceEnd, createdBy, version, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        body: {type: string}
+        displayFrom: {type: string, format: date-time}
+        displayUntil: {type: string, format: date-time}
+        maintenanceStart: {type: [string, 'null'], format: date-time}
+        maintenanceEnd: {type: [string, 'null'], format: date-time}
+        createdBy: {$ref: '#/components/schemas/UserRef'}
+        version: {$ref: '#/components/schemas/Version'}
+        updatedAt: {type: string, format: date-time}
+    ActiveNotice:
+      type: object
+      required: [id, body, displayFrom, displayUntil, maintenanceStart, maintenanceEnd]
+      properties:
+        id: {type: string, format: uuid}
+        body: {type: string}
+        displayFrom: {type: string, format: date-time}
+        displayUntil: {type: string, format: date-time}
+        maintenanceStart: {type: [string, 'null'], format: date-time}
+        maintenanceEnd: {type: [string, 'null'], format: date-time}
+    ActiveNoticesResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ActiveNotice'}}
+    NoticeListResponse:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    NoticeWarning:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, enum: [MAINTENANCE_SHORT_NOTICE, MAINTENANCE_OUTSIDE_WINDOW]}
+        message: {type: string}
+    NoticeWithWarnings:
+      type: object
+      required: [notice, warnings]
+      properties:
+        notice: {$ref: '#/components/schemas/Notice'}
+        warnings: {type: array, items: {$ref: '#/components/schemas/NoticeWarning'}}
+    CreateNoticeRequest:
+      type: object
+      additionalProperties: false
+      required: [body, displayFrom, displayUntil]
+      properties:
+        body: {type: string, minLength: 1, maxLength: 1000}
+        displayFrom: {type: string, format: date-time}
+        displayUntil: {type: string, format: date-time, description: 表示開始より後。}
+        maintenanceStart: {type: [string, 'null'], format: date-time, description: 停止予定は開始・終了の両方があるか、両方ない。}
+        maintenanceEnd: {type: [string, 'null'], format: date-time}
+    UpdateNoticeRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        body: {type: string, minLength: 1, maxLength: 1000}
+        displayFrom: {type: string, format: date-time}
+        displayUntil: {type: string, format: date-time}
+        maintenanceStart: {type: [string, 'null'], format: date-time}
+        maintenanceEnd: {type: [string, 'null'], format: date-time}
+        endNow: {type: boolean, const: true, description: 今すぐ終了する（日時の項目とは併用できない）。}
+
+    # ---- CSV ----
+    CsvUploadRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: text/csv
+          description: CSV ファイル（UTF-8〔BOM あり・なし〕または Shift_JIS。5MB まで）。フィールド名は `file` のみ。
+    ImportWarning:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, description: 'DUPLICATE_FILE・LEADING_APOSTROPHE_REMOVED・FORMULA_LIKE_VALUES など。'}
+        message: {type: string}
+        count: {type: integer}
+    ImportCommitResult:
+      type: object
+      required: [created, addedMembers, excludedExampleRows, createdProjects]
+      properties:
+        created:
+          type: object
+          required: [categories, projects, processes, tasks]
+          properties:
+            categories: {type: integer}
+            projects: {type: integer}
+            processes: {type: integer}
+            tasks: {type: integer}
+        addedMembers: {type: integer}
+        excludedExampleRows: {type: integer}
+        createdProjects:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+    ImportSummary:
+      type: object
+      required: [id, version, status, fileName, encoding, totalRows, excludedExampleRows, unknownColumns, unknownColumnCount, newProjects, newCategories, newProcesses, existingProjects, unmatchedAssignees, membersToAdd, warnings, expiresAt]
+      properties:
+        id: {type: string, format: uuid}
+        version: {$ref: '#/components/schemas/Version'}
+        status: {type: string, enum: [validated, committed, discarded]}
+        fileName: {type: string}
+        encoding: {type: string, enum: [UTF-8, Shift_JIS]}
+        totalRows: {type: integer}
+        excludedExampleRows: {type: integer}
+        unknownColumns: {type: array, items: {type: string}, description: 知らない見出し（最大50件・1件100文字）。}
+        unknownColumnCount: {type: integer}
+        newProjects:
+          type: array
+          items:
+            type: object
+            required: [name, categoryName, taskCount]
+            properties:
+              name: {type: string}
+              categoryName: {type: string}
+              taskCount: {type: integer}
+        newCategories: {type: array, items: {type: string}}
+        newProcesses:
+          type: array
+          items:
+            type: object
+            required: [projectName, name]
+            properties:
+              projectName: {type: string}
+              name: {type: string}
+        existingProjects:
+          type: array
+          items:
+            type: object
+            required: [id, name, taskCount]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              taskCount: {type: integer}
+        unmatchedAssignees:
+          type: array
+          items:
+            type: object
+            required: [sourceName, plannedRowCount, actualRowCount]
+            properties:
+              sourceName: {type: string}
+              plannedRowCount: {type: integer}
+              actualRowCount: {type: integer}
+              mapping:
+                type: object
+                required: [userId]
+                properties:
+                  userId: {type: [string, 'null'], format: uuid}
+        membersToAdd:
+          type: array
+          items:
+            type: object
+            required: [userId, displayName, projectName]
+            properties:
+              userId: {type: string, format: uuid}
+              displayName: {type: string}
+              projectName: {type: string}
+        warnings: {type: array, items: {$ref: '#/components/schemas/ImportWarning'}}
+        expiresAt: {type: string, format: date-time}
+        result: {$ref: '#/components/schemas/ImportCommitResult'}
+    AssigneeMappingRequest:
+      type: object
+      additionalProperties: false
+      required: [version, mappings]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        mappings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [sourceName, userId]
+            properties:
+              sourceName: {type: string, minLength: 1}
+              userId: {type: [string, 'null'], format: uuid, description: null＝未設定（元の名前をメモに残す）。}
+    CommitImportRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+    CommitImportResponse:
+      allOf:
+        - $ref: '#/components/schemas/ImportCommitResult'
+        - type: object
+          required: [importId, status]
+          properties:
+            importId: {type: string, format: uuid}
+            status: {type: string, const: committed}

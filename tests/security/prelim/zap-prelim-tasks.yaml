@@ -1,0 +1,52 @@
+# ZAP Automation Framework の計画（予備診断用。ログイン後の診断。ST-03。開発環境の koutei_perf だけ）。
+# tests/security/zap-stg.yaml を基に、宛先を環境変数 ZAP_TARGET（例 http://host.docker.internal:3300 ＝ ホストの 127.0.0.1:3300）に置き換えたもの。
+# stg 用の zap-stg.yaml は変えない。ZAP_TARGET が本番・stg・外部でないことは、起動する人が確かめる（preflight は stg 用）。
+# 秘密（Cookie・CSRF トークン）はこの YAML に書かない。tests/security/zap-prelim-run.mjs が、ログインして得た Cookie・X-CSRF-Token と Origin を ZAP の API で Replacer に入れる
+# （Replacer のルールは YAML の ${VAR} が展開されないため）。ZAP_ROLE（member・viewer）はレポートの名前に使う。全履歴（HAR）も同じスクリプトが API で取る。
+# 認証系（/api/v1/auth/*）は context の excludePaths で外し、OpenAPI の入力（openapi-prelim-tasks.yaml）からも除いてある（ロックを起こさない）。
+env:
+  contexts:
+    - name: prelim
+      urls:
+        - ${ZAP_TARGET}
+      includePaths:
+        - '\Q${ZAP_TARGET}\E(/.*)?'
+      excludePaths:
+        - '\Q${ZAP_TARGET}\E/api/v1/auth/.*'
+  parameters:
+    failOnError: false
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 20
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi-prelim-tasks.yaml
+      targetUrl: ${ZAP_TARGET}/api/v1
+      context: prelim
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 10
+  - type: activeScan
+    parameters:
+      context: prelim
+      maxRuleDurationInMins: 5
+      maxScanDurationInMins: 30
+      threadPerHost: 1
+      delayInMs: 200
+    policyDefinition:
+      defaultStrength: Low
+      defaultThreshold: Medium
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-prelimtasks-${ZAP_ROLE}
+    risks: [high, medium, low, info]
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: zap-prelimtasks-${ZAP_ROLE}
