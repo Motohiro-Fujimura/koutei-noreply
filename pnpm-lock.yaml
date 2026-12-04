@@ -133,8 +133,8 @@ importers:
         specifier: ^9.8.0
         version: 9.8.0(@mantine/core@9.8.0(@mantine/hooks@9.8.0(react@19.3.1))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@mantine/hooks@9.8.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@svar-ui/react-core':
-        specifier: 2.6.1
-        version: 2.6.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 2.6.2
+        version: 2.6.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@svar-ui/react-gantt':
         specifier: 2.8.2
         version: 2.8.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -325,6 +325,10 @@ packages:
 
   '@babel/runtime@7.29.14':
     resolution: {integrity: sha512-Y5tqevQaUAZhhj82BpYMNC1ssvLQTVAfwKdm8iy8qwmhvC2/CpcAu8OC+QEtjM7pMk7knx83u1Qj8gzkicyelw==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/runtime@7.29.15':
+    resolution: {integrity: sha512-304gsbbGVmQc+cNGHzwHBlqepYdWLKj3VXCQBGt/EGcV7PUPfKI7kAUNW1FZEOCwlQiLvQjg1JEaAlRQ616h+Q==}
     engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.7':
@@ -1232,6 +1236,9 @@ packages:
   '@svar-ui/core-locales@2.6.1':
     resolution: {integrity: sha512-18xu7qn8Bxwi2EHguVV3Xya5kS+A+6Gnuo2wl55dofp9y948iZ5z7HIRh1+Mj1BgzbdVt6+B04JOCDMLJXyjtg==}
 
+  '@svar-ui/core-locales@2.6.2':
+    resolution: {integrity: sha512-NbLXLHStZnYETjJx1MgsG2tATmMTsMJzQN0L6omrqmgC8Z0SanGjp6QaOX/2fbZepY+nLjjcGf2He12vKceMbQ==}
+
   '@svar-ui/editor-locales@2.6.1':
     resolution: {integrity: sha512-HFEB43W+AEUjoBh3ZsrlLFFTVh8WYPVpZeOiCfptS5hS0qC8pEnqaXtreM6TM1g3W5VHHOR+sXsWkIxAoeKVvg==}
 
@@ -1277,11 +1284,17 @@ packages:
   '@svar-ui/lib-dom@0.14.0':
     resolution: {integrity: sha512-9uao5ebcQmuW0RoMu1LCesPsZ7i6G3xIvYAQzX/aeg662Yy/ETsNVy1pXoSa2q5v6ccAMjVxFrFCYReK7fzaJQ==}
 
+  '@svar-ui/lib-dom@0.14.2':
+    resolution: {integrity: sha512-ROCmvpymhhdPKJTl4K6VGJfVI2J0ofAaYtPZgoH8plePVFIUpxV5eBagfSPnSIrLennNXZ411Xqe4mQ2nd+gqg==}
+
   '@svar-ui/lib-react@1.2.2':
     resolution: {integrity: sha512-bB+Vou2NM0JhMuFW03MsjjoV5Y3xcFfuuK48+7uzUC9Ui1oSWpCK+txOZ+dnUFJISSVjSsXuF34AzMw/2CA63w==}
 
   '@svar-ui/lib-react@1.3.0':
     resolution: {integrity: sha512-jVcREYAMAXOhZB/lbMmLteGKIZoUW3rzmoXCMcFLGcHIGUH7AjFrKOAG/SJvgV0grcG9XyuRTG3jp++6NIGtuw==}
+
+  '@svar-ui/lib-react@1.3.1':
+    resolution: {integrity: sha512-7wPBA5YyjHELs+VgTSSpGYxmVksJxP2lkN2i4WGjP0eaAE/4ZMjeM2TUfjCKb/KEX61Mq/sqR0bfoFsz4Lqv+A==}
 
   '@svar-ui/lib-state@1.10.1':
     resolution: {integrity: sha512-Gdxm1F0dv6jhy5SM473spM9TX8qH8ZycTRggawHpJikdSME3FN7v6b+ER202PjGB4VnWWlqFRHZqkVWsSyZ8Wg==}
@@ -1300,6 +1313,12 @@ packages:
 
   '@svar-ui/react-core@2.6.1':
     resolution: {integrity: sha512-1b0R+n4r/XLM2FC4mAxhyRYCI79HdrDbfe0nsOr/uJ0Ty+wxEfWglamCf6yJSM2tvmpGJQ388flDIXPbzep4Fg==}
+    peerDependencies:
+      react: '>=18'
+      react-dom: '>=18'
+
+  '@svar-ui/react-core@2.6.2':
+    resolution: {integrity: sha512-xuR/h/hqqpf7zSnDowaToyB/q3UTqfb9hek3ytQQLS7gly1A6KZnd0yGAOARk4Jzn/SHCfKhSAuKeEUkBpvpcA==}
     peerDependencies:
       react: '>=18'
       react-dom: '>=18'
@@ -3741,6 +3760,8 @@ snapshots:
 
   '@babel/runtime@7.29.14': {}
 
+  '@babel/runtime@7.29.15': {}
+
   '@babel/template@7.29.7':
     dependencies:
       '@babel/code-frame': 7.29.7
@@ -4472,6 +4493,8 @@ snapshots:
 
   '@svar-ui/core-locales@2.6.1': {}
 
+  '@svar-ui/core-locales@2.6.2': {}
+
   '@svar-ui/editor-locales@2.6.1': {}
 
   '@svar-ui/filter-locales@2.6.1': {}
@@ -4519,11 +4542,17 @@ snapshots:
 
   '@svar-ui/lib-dom@0.14.0': {}
 
+  '@svar-ui/lib-dom@0.14.2': {}
+
   '@svar-ui/lib-react@1.2.2':
     dependencies:
       '@svar-ui/lib-dom': 0.11.1
 
   '@svar-ui/lib-react@1.3.0':
+    dependencies:
+      '@svar-ui/lib-dom': 0.12.2
+
+  '@svar-ui/lib-react@1.3.1':
     dependencies:
       '@svar-ui/lib-dom': 0.12.2
 
@@ -4550,6 +4579,14 @@ snapshots:
       '@svar-ui/core-locales': 2.6.1
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/lib-react': 1.2.2
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
+  '@svar-ui/react-core@2.6.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@svar-ui/core-locales': 2.6.2
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/lib-react': 1.3.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -4661,7 +4698,7 @@ snapshots:
   '@testing-library/dom@10.4.2':
     dependencies:
       '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.14
+      '@babel/runtime': 7.29.15
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
