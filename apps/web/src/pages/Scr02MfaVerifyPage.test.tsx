@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCsrfToken } from '../api/csrf';
@@ -133,14 +133,28 @@ describe('SCR-02 多要素認証の確認', () => {
   });
 
   it('［ログインからやり直す］：ログアウトして SCR-01 へ', async () => {
+    // サーバーはログアウトでセッションを削除する（以後の GET /auth/session は 401）。
+    // 制限状態を返し続けると、SCR-01 がセッションを確かめて SCR-02 へ戻すため、/login は数十 ms しか続かず、
+    // waitFor がその一瞬を捕まえられるかが実行の速さで変わる（BUG-014）
+    let alive = true;
     const api = stubApi({
-      'GET /auth/session': restricted,
-      'POST /auth/logout': () => new Response(null, { status: 204 }),
+      'GET /auth/session': () => (alive ? restricted() : problemResponse(401, 'UNAUTHENTICATED')),
+      'POST /auth/logout': () => {
+        alive = false;
+        return new Response(null, { status: 204 });
+      },
     });
     const { router } = renderApp('/login/mfa');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: m.restart }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: messages.auth.login.title }),
+    ).toBeInTheDocument();
     expect(api.calls('POST', '/auth/logout')).toHaveLength(1);
+    // SCR-01 のセッションの確認（401）が済んだあとも、SCR-01 に留まる
+    await waitFor(() => expect(api.calls('GET', '/auth/session')).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(router.state.location.pathname).toBe('/login');
   });
 });
