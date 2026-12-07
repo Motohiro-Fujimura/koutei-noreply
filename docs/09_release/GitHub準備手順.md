@@ -280,9 +280,9 @@ push で `ci.yml`（`on: push: branches: [main]`）が自動で動く。`infra.y
 
 | Action | 版 | SHA（先頭） | 結果 |
 |--------|----|------------|------|
-| actions/checkout | v4.4.0 | 11d5960a… | 一致 |
-| actions/setup-node | v4.4.0 | 49933ea5… | 一致 |
-| pnpm/action-setup | v4.4.0 | fc06bc12… | 一致 |
+| actions/checkout | v7.0.1 | 3d3c42e5… | 一致（2026-12-07 に GitHub API で照合。旧：v4.4.0 11d5960a…） |
+| actions/setup-node | v7.2.0 | 8fccf151… | 一致（同上。旧：v4.4.0 49933ea5…） |
+| pnpm/action-setup | v6.1.1 | 73e46992… | 一致（同上。注釈つきタグの指すコミット。旧：v4.4.0 fc06bc12…） |
 
     - 初回の push の後、Dependabot の提案が出たとき、同じ方法で照合を続ける。2.3 の「Require actions to be pinned to a full-length commit SHA」がオンにできれば、オンにする。
 
