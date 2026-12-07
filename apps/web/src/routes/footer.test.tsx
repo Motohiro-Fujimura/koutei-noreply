@@ -9,6 +9,8 @@ import { RouteError } from './RouteError';
 
 const f = messages.footer;
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 beforeEach(() => setPhone(false));
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -27,7 +29,8 @@ async function expectFooter(center: boolean) {
   for (const a of links) {
     expect(a).toHaveAttribute('target', '_blank');
     expect(a).toHaveAttribute('rel', expect.stringContaining('noopener'));
-    expect(a).toHaveAccessibleName(expect.stringContaining(f.newTabNote));
+    // jest-dom 8 の型は toHaveAccessibleName に expect.stringContaining（any）を渡せないので、正規表現で部分一致を確かめる
+    expect(a).toHaveAccessibleName(new RegExp(escapeRegExp(f.newTabNote)));
   }
   if (center) expect(footer).toHaveClass('app-footer-center');
   else expect(footer).not.toHaveClass('app-footer-center');
