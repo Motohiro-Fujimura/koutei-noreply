@@ -389,8 +389,8 @@ describe('findLicenseProblems（ビルドを止める条件）', () => {
     expect(problems.join('\n')).toMatch(/notext@1\.0\.0.*全文/);
   });
 
-  it('全文を同梱しないことを認めた例外は、名前@版の完全一致の 17 件だけ（RV7-020）。全文なしでも通る。ライセンス自体は検査する', () => {
-    expect(LICENSE_TEXT_EXCEPTIONS).toHaveLength(17);
+  it('全文を同梱しないことを認めた例外は、名前@版の完全一致の 25 件だけ（RV7-020）。全文なしでも通る。ライセンス自体は検査する', () => {
+    expect(LICENSE_TEXT_EXCEPTIONS).toHaveLength(25);
     expect(LICENSE_TEXT_EXCEPTIONS.every((x) => /^(@[^/]+\/)?[^@/]+@\d/.test(x))).toBe(true);
     expect(
       findLicenseProblems([

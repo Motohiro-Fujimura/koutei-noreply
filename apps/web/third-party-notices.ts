@@ -26,7 +26,7 @@ export const ALLOWED_LICENSES: readonly string[] = [
 ];
 
 /**
- * ライセンス全文のファイルを同梱していないが、package.json で許可リストのライセンスを宣言しているパッケージ（2026-11-22 時点の 17 件）。
+ * ライセンス全文のファイルを同梱していないが、package.json で許可リストのライセンスを宣言しているパッケージ（2026-11-22 時点の 17 件に、2026-12-08 の SVAR 更新（CR-004）で 8 件を足した 25 件）。
  * `名前@版` の完全一致だけを認める（名前の前方一致・名前空間まるごとは認めない）。全文を作り上げることはできないので、
  * 一覧には「全文は同梱されていない」と明記する。
  * 全文のファイルがなく、ここにもないパッケージ、またはここにあるパッケージの版が変わったときは、ビルドを止める。
@@ -49,6 +49,14 @@ export const LICENSE_TEXT_EXCEPTIONS: readonly string[] = [
   '@svar-ui/lib-state@1.10.1',
   '@svar-ui/lib-state@1.9.7',
   '@svar-ui/tasklist-locales@2.6.1',
+  '@svar-ui/comments-locales@2.6.3',
+  '@svar-ui/core-locales@2.6.3',
+  '@svar-ui/filter-locales@2.6.3',
+  '@svar-ui/grid-data-provider@2.7.7',
+  '@svar-ui/grid-locales@2.7.7',
+  '@svar-ui/lib-dom@0.14.2',
+  '@svar-ui/lib-react@1.3.1',
+  '@svar-ui/tasklist-locales@2.6.3',
   'react-remove-scroll-bar@2.3.8',
 ];
 
