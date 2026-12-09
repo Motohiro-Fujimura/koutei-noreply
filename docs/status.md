@@ -336,3 +336,5 @@
 | 2026-12-09 | 【CR-004 SVAR】発注者「例外に足す」：LICENSE なしで MIT 宣言の 8 件を全文なし例外一覧に追加（17→25）。PMO が下書きを main に取り込み（4bf9bf1）。qa-engineer：Chrome の E2E でガント関係ほか 24 件合格・失敗 0 | 発注者 / qa-engineer / PMO |
 | 2026-12-10 | 【CI 緑】実行 #38（c4f3b58。SVAR 2.6.4・2.8.5）がすべて合格。Dependabot が #5・#12 を閉じ、残りは #17（typescript 7・@types/node 26）だけ | PMO |
 | 2026-12-10 | 【Dependabot の見送りの設定】発注者「ignore に載せる」：.github/dependabot.yml の npm に typescript・@types/node のメジャー版上げの ignore を追加（CR-003 の 4 章の案。CR-004 の 8 章に記録）。外す条件は typescript-eslint の TS 7 対応、Node のメジャーを上げるとき。#17 は push 後に発注者が GitHub で閉じる | 発注者 / PMO |
+| 2026-12-10 | 【CI 緑】実行 #39（86cf3be）がすべて合格。Dependabot が ignore を読み込み直して #17 を自分で閉じた。新しい提案 #18（@types/node 24.19.4）・#19（aws-cdk-lib 2.278.0）が届いた | PMO |
+| 2026-12-10 | 【CR-005 #18・#19】maintenance-engineer が分析し、2 件とも A。#19 の BREAKING（aws-bedrockagentcore・aws-servicecatalog）は本件で不使用、cdk-nag つき synth（stg・prod・org）合格で新しい警告・スナップショット差分なし。2 件を重ねたときのロックファイルの重複を直した（1527291）。手元で lint・typecheck・build・test・audit 合格。発注者「main に入れて push」 | maintenance-engineer / 発注者 / PMO |
