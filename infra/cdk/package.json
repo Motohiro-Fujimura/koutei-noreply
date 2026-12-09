@@ -16,7 +16,7 @@
     "synth": "pnpm run synth:stg && pnpm run synth:prod && pnpm run synth:org"
   },
   "dependencies": {
-    "aws-cdk-lib": "^2.277.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.8.1"
   },
   "devDependencies": {
