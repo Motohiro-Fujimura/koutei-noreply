@@ -9,6 +9,14 @@ updates:
     groups:
       dev-tooling:
         dependency-type: development
+    # メジャー版上げの見送り（CR-003・CR-004。発注者が承認）。マイナー・パッチの提案は従来どおり届く
+    ignore:
+      # typescript-eslint が TypeScript 7 に対応したら外す（TS ≥7.1。上流 issue 10940）
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # 型は実行環境の Node のメジャー（.nvmrc・engines・Dockerfile の 24）に合わせる。Node を上げるときに外す
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

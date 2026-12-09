@@ -334,3 +334,5 @@
 | 2026-12-09 | 【CR-004 出し直された 7 件】maintenance-engineer が分析。A：#6 @fastify/static 11.0.0（破壊的変更は dotfiles の既定値だけで、本件は ignore を明示済み）、#9・#10・#13 Mantine 9.9.0、#8 react-virtual 3.14.32。B：#5・#12 SVAR はライセンス例外 8 件の追加に発注者の判断が要る（下書き maint/deps-2026-12b-svar）。手元で lint・typecheck・build・test・audit 合格。発注者「main に入れて push」 | maintenance-engineer / 発注者 / PMO |
 | 2026-12-09 | 【CI 緑】実行 #35（ea66d87）がすべて合格（Infra は infra/ の変更なしで対象外）。Dependabot が #6・#8・#9・#10・#13・#16 を閉じ、見送りの 2 件（typescript 7・@types/node 26）だけで #17 を出し直した。残りは #5・#12・#17 | PMO |
 | 2026-12-09 | 【CR-004 SVAR】発注者「例外に足す」：LICENSE なしで MIT 宣言の 8 件を全文なし例外一覧に追加（17→25）。PMO が下書きを main に取り込み（4bf9bf1）。qa-engineer：Chrome の E2E でガント関係ほか 24 件合格・失敗 0 | 発注者 / qa-engineer / PMO |
+| 2026-12-10 | 【CI 緑】実行 #38（c4f3b58。SVAR 2.6.4・2.8.5）がすべて合格。Dependabot が #5・#12 を閉じ、残りは #17（typescript 7・@types/node 26）だけ | PMO |
+| 2026-12-10 | 【Dependabot の見送りの設定】発注者「ignore に載せる」：.github/dependabot.yml の npm に typescript・@types/node のメジャー版上げの ignore を追加（CR-003 の 4 章の案。CR-004 の 8 章に記録）。外す条件は typescript-eslint の TS 7 対応、Node のメジャーを上げるとき。#17 は push 後に発注者が GitHub で閉じる | 発注者 / PMO |
